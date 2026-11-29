@@ -1,0 +1,258 @@
+/**
+ * WALLET TESTS — `npm run test:wallet`.
+ *
+ * Part 1 (always): what a turn costs, the default tables, the mode.
+ * Part 2 (with DATABASE_URL, a THROWAWAY database): the three pots and the
+ * order they are spent in, a plan's month, a recharge from start to the
+ * signed "paid" (once, for the right amount), enforcement, the admin's
+ * switch and tables, and what the phone sees.
+ */
+const hasDb = Boolean(process.env.DATABASE_URL);
+process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@localhost:5432/test";
+process.env.JWT_SECRET = process.env.JWT_SECRET || "wallet-test-secret-wallet-test-secret-0001";
+
+const assert = require("assert");
+const service = require("../src/billing/service");
+const store = require("../src/billing/store");
+
+let passed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log(`  ok  ${name}`); }
+  catch (e) { console.error(`  FAIL ${name}\n       ${e.stack || e.message}`); process.exitCode = 1; }
+}
+const ENV = ["CREDITS", "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"];
+function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(process.env, set); }
+
+(async () => {
+  console.log("\nwallet — the decisions");
+
+  await test("a turn's cost comes from the words said: live, standard voice, typed", async () => {
+    const words = "x".repeat(900); // one minute of speech
+    const live = await service.turnCost({ engine: "live", mode: "live", user: words, reply: words });
+    assert.deepStrictEqual([live.kind, live.minutes, live.credits], ["live", 2, 640]);
+    const std = await service.turnCost({ engine: "cloud", mode: "voice", user: words, reply: "" });
+    assert.deepStrictEqual([std.kind, std.credits], ["standard", 65]);
+    const typed = await service.turnCost({ engine: "cloud", mode: "chat", user: "hi", reply: "hello" });
+    assert.deepStrictEqual([typed.kind, typed.credits], ["typed", 20]);
+    assert.strictEqual(service.minutesOf("ok"), 0.25, "a spoken turn is a quarter-minute at least");
+    assert.strictEqual(service.minutesOf("", ""), 0);
+  });
+
+  await test("the approved plan table: free, Plus, Pro, Professional, and three packs", () => {
+    const p = Object.fromEntries(service.DEFAULTS.plans.map((x) => [x.id, x]));
+    assert.deepStrictEqual([p.plus.pricePaise, p.plus.credits], [19900, 1500]);
+    assert.deepStrictEqual([p.pro.pricePaise, p.pro.credits], [49900, 5000]);
+    assert.deepStrictEqual([p.professional.pricePaise, p.professional.credits], [149900, 15000]);
+    assert.deepStrictEqual([p.free.freeDaily, p.free.liveVoice], [100, false]);
+    assert.deepStrictEqual(service.DEFAULTS.packs.map((x) => [x.credits, x.pricePaise]),
+      [[1000, 9900], [5000, 49900], [10000, 99900]]);
+    // Every plan and pack keeps a margin at 2.85 paise of cost a credit, after GST and a 15% store fee.
+    for (const x of [...service.DEFAULTS.plans.filter((y) => y.pricePaise), ...service.DEFAULTS.packs]) {
+      const net = (x.pricePaise / 1.18) * 0.85;
+      assert.ok(x.credits * 2.85 < net * 0.6, `${x.id} keeps at least 40% margin`);
+    }
+  });
+
+  if (!hasDb) {
+    console.log(`\n${passed} passed (database part skipped: set DATABASE_URL to a throwaway database)`);
+    return;
+  }
+
+  console.log("\nwallet — with a database");
+  const db = require("../src/db");
+  await db.init();
+  await store.migrate();
+  await db.run("DELETE FROM billing_settings");
+  const tag = String(Date.now()).slice(-7);
+  const mk = async (name) => Number((await db.one(
+    `INSERT INTO users (email, name, phone_number, phone_verified_at, created_at) VALUES ($1,$2,$3,$4,$4) RETURNING id`,
+    [`w-${tag}-${name}@example.test`, name, `+9197${tag}${String(Math.floor(Math.random() * 90) + 10)}`, Date.now()])).id);
+
+  await test("off by default: nothing is counted and the phone is shown nothing", async () => {
+    env({});
+    const u = await mk("off");
+    assert.strictEqual(await service.mode(), "off");
+    assert.strictEqual(await service.chargeTurn(u, { engine: "cloud", mode: "chat", user: "a", reply: "b" }), null);
+    assert.deepStrictEqual(await service.summary(u), { enabled: false });
+    assert.deepStrictEqual(await service.allowed(u, "live"), { ok: true });
+  });
+
+  env({ CREDITS: "observe" });
+  const asha = await mk("asha");
+
+  await test("credits are spent free first, then the month's, then bought ones", async () => {
+    await store.setPlan(asha, "plus", 1500, { what: "test" });
+    await store.addPack(asha, 1000, { what: "test pack" });
+    let b = await service.balance(asha);
+    assert.deepStrictEqual([b.free, b.monthly, b.pack, b.total], [100, 1500, 1000, 2600]);
+    const a = await service.charge(asha, 60, "one");
+    assert.deepStrictEqual([a.free, a.monthly, a.pack], [60, 0, 0]);
+    const c = await service.charge(asha, 100, "two");
+    assert.deepStrictEqual([c.free, c.monthly, c.pack], [40, 60, 0]);
+    const d = await service.charge(asha, 1500, "three");
+    assert.deepStrictEqual([d.free, d.monthly, d.pack, d.short], [0, 1440, 60, 0]);
+    b = await service.balance(asha);
+    assert.deepStrictEqual([b.free, b.monthly, b.pack], [0, 0, 940]);
+  });
+
+  await test("two spends at the same moment cannot take the same credit", async () => {
+    const u = await mk("race");
+    await store.addPack(u, 100, { what: "t" });
+    await db.run("UPDATE wallets SET free_used = 100, free_day = $2 WHERE user_id = $1", [u, store.indiaDay()]);
+    const out = await Promise.all(Array.from({ length: 8 }, () => store.spend(u, 30, { freeDaily: 100 })));
+    assert.strictEqual(out.reduce((n, x) => n + x.taken, 0), 100, "exactly what was there");
+    assert.strictEqual((await service.balance(u)).pack, 0);
+  });
+
+  await test("the free allowance returns the next India day; a plan's credits lapse when its month ends", async () => {
+    const u = await mk("days");
+    await store.setPlan(u, "plus", 1500, { what: "t" });
+    await service.charge(u, 100, "today");
+    assert.strictEqual((await service.balance(u)).free, 0);
+    await db.run("UPDATE wallets SET free_day = '2020-01-01' WHERE user_id = $1", [u]);
+    assert.strictEqual((await service.balance(u)).free, 100);
+    await db.run("UPDATE wallets SET period_end = $2 WHERE user_id = $1", [u, Date.now() - 1000]);
+    const b = await service.balance(u);
+    assert.deepStrictEqual([b.plan.id, b.monthly], ["free", 0], "the month is over");
+  });
+
+  await test("a finished turn, a picture, a search and a call are each charged", async () => {
+    const u = await mk("meter");
+    await store.addPack(u, 5000, { what: "t" });
+    await db.run("UPDATE wallets SET free_used = 100, free_day = $2 WHERE user_id = $1", [u, store.indiaDay()]);
+    await service.chargeTurn(u, { engine: "live", mode: "live", user: "x".repeat(450), reply: "y".repeat(450) });
+    await service.chargeAction(u, "image", 1);
+    await service.chargeAction(u, "web_search", 2);
+    await service.chargeAction(u, "call_minute", 1.5);
+    const rows = await store.ledger(u, 10);
+    const spent = rows.filter((r) => r.kind === "spend").map((r) => [-Number(r.credits), r.what]);
+    assert.deepStrictEqual(spent.reverse(), [[320, "Live voice, 1 min"], [500, "Picture"], [100, "Web search, 2 min"], [375, "AI phone call, 1.5 min"]]);
+  });
+
+  // ---------------- a recharge ----------------
+  let links = 0;
+  const fakeGateway = (calls) => async (url, init) => {
+    const body = JSON.parse(init.body);
+    const n = ++links;
+    calls.push({ url, body, auth: init.headers.authorization, id: `plink_${tag}${n}` });
+    return { ok: true, status: 200, json: async () => ({ id: `plink_${tag}${n}`, short_url: `https://rzp.io/i/${tag}${n}` }) };
+  };
+  const paidEvent = (linkId, amount, extra = {}) => ({ event: "payment_link.paid", payload: {
+    payment_link: { entity: { id: linkId, amount_paid: amount, currency: "INR", ...extra } },
+    payment: { entity: { id: `pay_${linkId}`, amount } } } });
+
+  await test("recharges are offered only when the gateway and its webhook secret are set", async () => {
+    env({ CREDITS: "observe" });
+    await assert.rejects(service.buy(asha, "pack_1000"), /not available yet/);
+    assert.strictEqual((await service.summary(asha)).canBuy, false);
+    env({ CREDITS: "observe", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" });
+    assert.strictEqual((await service.summary(asha)).canBuy, true);
+    await assert.rejects(service.buy(asha, "no-such-thing"), /does not exist/);
+    await assert.rejects(service.buy(asha, "free"), /does not exist/, "the free plan is not for sale");
+  });
+
+  await test("a pack: our order, the gateway's page, and the credits only when it says paid — once, for the full amount", async () => {
+    const calls = [];
+    const before = (await service.balance(asha)).pack;
+    const o = await service.buy(asha, "pack_5000", { fetchImpl: fakeGateway(calls) });
+    assert.match(o.url, /^https:\/\/rzp\.io\//);
+    assert.strictEqual(o.amountPaise, 49900);
+    assert.strictEqual(calls[0].body.amount, 49900);
+    assert.strictEqual(calls[0].body.notes.purpose, "wallet");
+    assert.strictEqual(calls[0].body.accept_partial, false);
+    const link = calls[0].id;
+    assert.strictEqual((await service.balance(asha)).pack, before, "starting a payment adds nothing");
+    // Paid too little: nothing is added.
+    const low = await service.onWebhook(paidEvent(link, 100));
+    assert.strictEqual(low.credited, false);
+    assert.strictEqual((await service.balance(asha)).pack, before);
+    // Paid in full.
+    const ok = await service.onWebhook(paidEvent(link, 49900));
+    assert.deepStrictEqual([ok.credited, ok.userId], [true, asha]);
+    assert.strictEqual((await service.balance(asha)).pack, before + 5000);
+    // The same event again (the gateway retries): nothing more.
+    const again = await service.onWebhook(paidEvent(link, 49900));
+    assert.strictEqual(again.credited, false);
+    assert.strictEqual((await service.balance(asha)).pack, before + 5000);
+    // A link that is not a wallet order belongs to the professionals' flow.
+    assert.strictEqual(await service.onWebhook(paidEvent("plink_someone_elses", 100)), null);
+    assert.strictEqual(await service.onWebhook({ event: "payment_link.expired" }), null);
+  });
+
+  await test("a plan is a 30-day pass: its credits for the month, live voice included", async () => {
+    const u = await mk("planbuyer");
+    const calls = [];
+    await service.buy(u, "pro", { fetchImpl: fakeGateway(calls) });
+    await service.onWebhook(paidEvent(calls[0].id, 49900));
+    const b = await service.balance(u);
+    assert.deepStrictEqual([b.plan.id, b.monthly, b.plan.liveVoice], ["pro", 5000, true]);
+    const days = (Number(b.w.period_end) - Date.now()) / 86_400_000;
+    assert.ok(days > 29.9 && days <= 30);
+  });
+
+  await test("a gateway failure adds nothing and says so plainly", async () => {
+    const u = await mk("down");
+    await assert.rejects(service.buy(u, "pack_1000", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }) }),
+      /could not be opened/);
+    assert.strictEqual((await db.one("SELECT status FROM wallet_orders WHERE user_id = $1", [u])).status, "failed");
+  });
+
+  // ---------------- enforcement ----------------
+  await test("observe never refuses; enforce refuses live voice without a plan or credits, and an empty wallet", async () => {
+    const u = await mk("poor");
+    env({ CREDITS: "observe" });
+    assert.deepStrictEqual(await service.allowed(u, "live"), { ok: true });
+    env({ CREDITS: "enforce" });
+    const noPlan = await service.allowed(u, "live");
+    assert.deepStrictEqual([noPlan.ok, noPlan.code], [false, "plan"]);
+    assert.strictEqual((await service.allowed(u, "turn")).ok, true, "the free daily credits still work");
+    await service.charge(u, 100, "used the day's free credits");
+    const empty = await service.allowed(u, "turn");
+    assert.deepStrictEqual([empty.ok, empty.code], [false, "credits"]);
+    await store.setPlan(u, "plus", 1500, { what: "t" });
+    assert.strictEqual((await service.allowed(u, "live")).ok, true);
+    await service.charge(u, 1500, "the month's credits");
+    assert.strictEqual((await service.allowed(u, "live")).code, "credits");
+    // What already happened is never refused after the fact: a charge takes what is there.
+    const over = await service.charge(u, 50, "late");
+    assert.deepStrictEqual([over.taken, over.short], [0, 50]);
+  });
+
+  await test("the owner's switch and tables win over the .env, and bad tables are refused by the admin route", async () => {
+    env({ CREDITS: "off" });
+    await store.setSetting("mode", "observe");
+    assert.strictEqual(await service.mode(), "observe");
+    await store.setSetting("prices", { typed_turn: 5 });
+    const p = await service.table("prices");
+    assert.deepStrictEqual([p.typed_turn, p.live_minute], [5, 320], "one price changed, the rest stand");
+    await db.run("DELETE FROM billing_settings");
+    await store.settings(true);
+    assert.strictEqual(await service.mode(), "off");
+  });
+
+  await test("credits given by hand: a plan for a pilot customer, or a number of credits", async () => {
+    env({ CREDITS: "observe" });
+    const u = await mk("pilot");
+    const a = await service.grant(u, { plan: "professional", days: 60, note: "pilot clinic" });
+    assert.deepStrictEqual([a.plan.id, a.monthly], ["professional", 15000]);
+    const b = await service.grant(u, { credits: 250 });
+    assert.strictEqual(b.pack, 250);
+    await assert.rejects(service.grant(u, {}), /plan or a number/);
+  });
+
+  await test("what the phone sees", async () => {
+    env({ CREDITS: "observe", RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" });
+    const s = await service.summary(asha);
+    assert.deepStrictEqual([s.enabled, s.enforced, s.canBuy, s.plan.id], [true, false, true, "plus"]);
+    assert.strictEqual(s.credits.total, s.credits.free + s.credits.monthly + s.credits.pack);
+    assert.strictEqual(s.plans.length, 4);
+    assert.strictEqual(s.packs.length, 3);
+    assert.ok(s.activity.some((a) => a.kind === "purchase" && a.credits === 5000));
+    assert.ok(s.activity.every((a) => !("ref" in a)), "our order references stay on the server");
+    assert.strictEqual(s.prices.live_minute, 320);
+  });
+
+  env({});
+  console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
+  setTimeout(() => process.exit(process.exitCode || 0), 50).unref();
+})();

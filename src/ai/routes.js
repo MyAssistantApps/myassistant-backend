@@ -221,6 +221,11 @@ router.post("/realtime/secret", async (req, res) => {
   const uid = userOf(req, res);
   if (!uid) return;
   try {
+    // THE WALLET: with credits enforced, live voice is for a plan that
+    // includes it and a wallet that can pay for it. 402 with a sentence;
+    // the phone then uses the standard voice, as on any live failure.
+    const may = await require("../billing/service").allowed(uid, "live");
+    if (!may.ok) return res.status(402).json({ error: may.message, code: may.code });
     const openai = require("../services/ai/openai");
     const b = req.body || {};
     const cfg = require("./config");

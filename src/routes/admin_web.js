@@ -146,6 +146,8 @@ router.get("/api/session", (_req, res) => res.json({ ok: true }));
 
 // Cashback: purchases waiting for a person, withdrawals to pay, partners.
 router.use("/api/cashback", require("../cashback/admin"));
+// The wallet: its switch, prices, plans, and credits given by hand.
+router.use("/api/wallet", require("../billing/admin"));
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */

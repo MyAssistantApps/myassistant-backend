@@ -162,6 +162,15 @@ function record({ userId, provider = "openai", feature = "other", model = "", to
       [Date.now(), uid, String(provider).slice(0, 20), String(feature).slice(0, 30), String(model || "").slice(0, 60),
         Math.round(t.input) || 0, Math.round(t.cached) || 0, Math.round(t.output) || 0, Number(units) || 0, usd]
     ).catch(() => {});
+    // THE WALLET: the three paid actions that are not a turn. Never awaited.
+    if (uid) {
+      const billing = require("../billing/service");
+      if (feature === "image") billing.chargeAction(uid, "image", Math.max(1, Number(units) || 1)).catch(() => {});
+      else if (feature === "search" && Number(units) > 0) billing.chargeAction(uid, "web_search", Number(units)).catch(() => {});
+      else if (feature === "phone_call" && Number(units) > 0) {
+        billing.chargeAction(uid, "call_minute", Math.max(0.25, Math.round((Number(units) / 60) * 100) / 100)).catch(() => {});
+      }
+    }
   } catch (_) { /* the meter must never break a request */ }
 }
 

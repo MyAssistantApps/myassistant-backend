@@ -159,6 +159,7 @@ const USER_TABLES = [
   // 2026-11-27: cashback tracked for their purchases. Erased with the
   // account, unpaid cashback included (cashback_payouts: NOT_PERSONAL).
   ["cashback_txns", "user_id"],
+  ...require("../billing/store").USER_TABLES, // the wallet and its history (2026-11-28)
   ...require("../services/callCode").USER_TABLES, // verification-call codes (hashed)
   ["pending_pushes", "user_id"], // notifications still waiting for a device
   ["user_devices", "user_id"], // phone model, OS, permissions
@@ -296,6 +297,8 @@ const NOT_PERSONAL = {
   // An open request is refused and unpaid rows lose their UPI ID at erase
   // (cashback/store.js onAccountErased); only paid rows keep it.
   cashback_payouts: "record of money paid out, kept for accounting; the owner decides when it may go",
+  // 2026-11-28: a recharge a person paid for. Money received: kept, like payments.
+  wallet_orders: "record of money received for credits, kept for accounting; the owner decides when it may go",
 };
 
 /** The column names the schema guard treats as "this row is a user's". */

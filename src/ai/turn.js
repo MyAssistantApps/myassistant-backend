@@ -187,6 +187,12 @@ async function recordTurn(uid, body) {
   }
 
   t.recorded = { reply, corrected, ...(cut ? { cutOff: true } : {}) };
+  // THE WALLET (2026-11-28): this turn's credits, from the words that were
+  // said (billing/service.js). Speech not addressed to her costs nothing.
+  if (!t.silent && (reply.trim() || user.trim())) {
+    require("../billing/service").chargeTurn(uid, { engine, mode, user: spoken ? user : "", reply: kept })
+      .catch(() => {});
+  }
   return { status: 200, json: { ok: true, reply, corrected, ...(cut ? { cutOff: true } : {}) } };
 }
 
