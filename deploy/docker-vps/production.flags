@@ -56,3 +56,5 @@ BOLNA_AGENT_ID_MALE=cb752bce-9896-44ff-9442-3f54f7b22955
 # counted or shown. The admin panel's Wallet page switches it (off, observe,
 # enforce) without touching this file, and its switch wins. Recharges need
 # RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET.
+# PAYMENTS_COLLECT is NOT set: professionals' "collect payment" links stay off
+# even when the Razorpay keys are set for the wallet (payments/service.js).
