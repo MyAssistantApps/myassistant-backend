@@ -291,7 +291,7 @@ const NAV = [
   ["Content", [["#/conversations", "Conversations", "chat"], ["#/recordings", "Recordings", "mic"],
     ["#/documents", "Documents", "file"], ["#/video-notes", "Video notes", "video"]]],
   ["Operations", [["#/activity", "Activity", "list"], ["#/outcomes", "Task outcomes", "check"],
-    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"],
+    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"],
     ["#/flags", "App updates", "flag"], ["#/debug", "System & debug", "cpu"]]],
 ];
 const NAV_FLAT = NAV.flatMap(([, items]) => items);
@@ -423,6 +423,7 @@ async function render() {
     if (hash.startsWith("#/outcomes")) return await viewOutcomes();
     if (hash.startsWith("#/broadcast")) return await viewBroadcast();
     if (hash.startsWith("#/cashback")) return await viewCashback();
+    if (hash.startsWith("#/wallet")) return await viewWallet();
     if (hash.startsWith("#/flags")) return await viewFlags();
     if (hash.startsWith("#/debug")) return await viewDebug();
     return await viewOverview();
@@ -2744,6 +2745,77 @@ async function viewCashback() {
         h("thead", {}, h("tr", {}, h("th", {}, "Partner"), h("th", {}, "Programme"), h("th", {}, "Link"), h("th", {}, "Cashback"),
           h("th", {}, "Shown rate"), h("th", {}, "Share"), h("th", {}, ""))),
         h("tbody", {}, d.partners.map(partnerRow))))));
+}
+
+/* ------------------------------------------------------------------ */
+/* Wallet & credits (2026-11-28): the switch, the tables, grants        */
+/* ------------------------------------------------------------------ */
+
+async function viewWallet() {
+  shell("#/wallet", loading());
+  const d = await api("/wallet");
+  const again = () => viewWallet().catch((e) => toast(e.message, true));
+  const send = async (path, method, body, done) => {
+    try { await api(path, { method, body }); toast(done); again(); } catch (e) { toast(e.message, true); }
+  };
+  const MODE = {
+    off: "OFF: nothing is counted and the app shows no wallet.",
+    observe: "OBSERVE: everything is counted and shown in the app; nothing is ever refused.",
+    enforce: "ENFORCE: an action the wallet cannot cover is refused, and live voice needs a paid plan.",
+  };
+  const modeBtn = (m) => h("button", { class: "btn sm" + (d.mode === m ? " primary" : ""), onclick: () => {
+    if (d.mode === m) return;
+    if (confirm(`Switch the wallet to ${m.toUpperCase()}?\n\n${MODE[m]}`)) send("/wallet/mode", "POST", { mode: m }, `Wallet is now ${m}.`);
+  } }, m[0].toUpperCase() + m.slice(1));
+  const grant = h("button", { class: "btn sm", onclick: () => {
+    const userId = prompt("User id to give credits or a plan to:");
+    if (!userId) return;
+    const plan = prompt("Plan to give for 30 days (plus, pro, professional), or leave blank to give credits only:", "");
+    if (plan === null) return;
+    let credits = "";
+    if (!plan.trim()) { credits = prompt("How many credits?"); if (!credits) return; }
+    const note = prompt("A note for the user's wallet history:", "Credits granted") || "";
+    send("/wallet/grant", "POST", { userId: userId.trim(), plan: plan.trim() || undefined,
+      credits: credits ? parseInt(credits, 10) : undefined, note }, "Granted.");
+  } }, "Give credits or a plan");
+  const editPrices = h("button", { class: "btn sm", onclick: () => {
+    const next = {};
+    for (const [k, v] of Object.entries(d.prices)) {
+      const typed = prompt(`Credits for "${k.replace(/_/g, " ")}":`, String(v));
+      if (typed === null) return;
+      const n = parseInt(typed, 10);
+      if (!Number.isInteger(n) || n < 0) return toast("That is not a number.", true);
+      next[k] = n;
+    }
+    send("/wallet/tables/prices", "PUT", { value: next }, "Prices saved.");
+  } }, "Edit prices");
+  const t = d.totals;
+  shell("#/wallet", h("div", {},
+    h("div", { class: "page-head" },
+      h("div", {},
+        h("div", { class: "page-title" }, "Wallet & credits"),
+        h("div", { class: "page-sub" }, MODE[d.mode] + " Recharges are " +
+          (d.canSell ? "available (payment gateway configured)." : "NOT available: the Razorpay keys and webhook secret are not set on the server."))),
+      h("div", {}, modeBtn("off"), " ", modeBtn("observe"), " ", modeBtn("enforce"), " ", grant)),
+    h("div", { class: "grid kpis" },
+      kpi("Recharge income", inr(t.revenuePaise), `${t.paidOrders} paid, ${t.openOrders} not finished`),
+      kpi("On a paid plan", t.subscribers),
+      kpi("Credits spent (30d)", t.spent30d.toLocaleString("en-IN")),
+      kpi("Credits users still hold", (t.monthlyOutstanding + t.packOutstanding).toLocaleString("en-IN"),
+        `${t.packOutstanding.toLocaleString("en-IN")} bought, never lapse`)),
+    h("div", { class: "card table-card" },
+      h("div", { style: "padding:14px 16px 0; font-weight:600; display:flex; justify-content:space-between;" }, "What things cost, in credits", editPrices),
+      h("table", {}, h("tbody", {}, Object.entries(d.prices).map(([k, v]) =>
+        h("tr", {}, h("td", {}, k.replace(/_/g, " ")), h("td", { class: "num" }, v)))))),
+    h("div", { class: "card table-card", style: "margin-top:16px;" },
+      h("div", { style: "padding:14px 16px 0; font-weight:600;" }, "Plans (a 30-day pass) and packs"),
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Price"), h("th", {}, "Credits"), h("th", {}, "Free a day"), h("th", {}, "Live voice"))),
+        h("tbody", {},
+          d.plans.map((p) => h("tr", {}, h("td", {}, p.name || p.id), h("td", { class: "num" }, inr(p.pricePaise)),
+            h("td", { class: "num" }, p.credits), h("td", { class: "num" }, p.freeDaily ?? "—"), h("td", {}, p.liveVoice ? "yes" : "no"))),
+          d.packs.map((p) => h("tr", {}, h("td", {}, "Pack"), h("td", { class: "num" }, inr(p.pricePaise)),
+            h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—"))))))));
 }
 
 /* ------------------------------------------------------------------ */

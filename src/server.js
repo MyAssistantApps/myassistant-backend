@@ -359,6 +359,8 @@ app.use("/brief", appAuth, require("./routes/brief"));
 app.use("/go", appAuth, require("./routes/go"));
 // Cashback (2026-11-27): the affiliate network's purchase reports come in
 // without a sign-in (a secret in the URL), the user's own view with one.
+// The wallet (2026-11-28): credits by plan, recharges, what things cost.
+app.use("/wallet", appAuth, perUserLimit, require("./billing/routes"));
 const cashbackRoutes = require("./cashback/routes");
 app.use("/cashback", rateLimit({
   windowMs: 60_000, max: 1200, standardHeaders: false, legacyHeaders: false,

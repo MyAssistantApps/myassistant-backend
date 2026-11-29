@@ -36,6 +36,8 @@ webhooks.post("/webhook", async (req, res) => {
   res.json({ ok: true });
 
   try {
+    const wallet = await require("../billing/service").onWebhook(req.body || {});
+    if (wallet) return; // a recharge of ours: credited (or refused) there
     const row = await payments.applyWebhook(req.body || {});
     if (row) await payments.notifyPaid(row);
     // A paid link that settles an invoice marks it paid + records it in
