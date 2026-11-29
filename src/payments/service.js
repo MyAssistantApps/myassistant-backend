@@ -32,9 +32,19 @@ function cfg() {
   };
 }
 
+/**
+ * COLLECTING FOR A USER IS OFF UNLESS THE OWNER SWITCHES IT ON (2026-11-29).
+ * Every link this file makes is created from OUR Razorpay account, so money
+ * a patient pays a doctor would land in the company's bank account: holding
+ * other people's money is a regulated activity. The same keys are also what
+ * the wallet needs to sell our own plans (billing/service.js), and setting
+ * them must not switch this on by accident. PAYMENTS_COLLECT=on does, as a
+ * deliberate decision; until then "collect payment" says it is not set up.
+ */
 function enabled() {
   const c = cfg();
-  return Boolean(c.keyId && c.keySecret);
+  return Boolean(c.keyId && c.keySecret)
+    && String(process.env.PAYMENTS_COLLECT || "off").trim().toLowerCase() === "on";
 }
 
 /* ------------------------------------------------------------------ */

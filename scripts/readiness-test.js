@@ -240,6 +240,22 @@ async function atest(name, fn) {
     } finally { server.close(); }
   });
 
+  await atest("gateway keys alone do not switch on collecting money for users into our account", () => {
+    const payments = require("../src/payments/service");
+    const keep = [process.env.RAZORPAY_KEY_ID, process.env.RAZORPAY_KEY_SECRET, process.env.PAYMENTS_COLLECT, process.env.RAZORPAY_WEBHOOK_SECRET];
+    try {
+      Object.assign(process.env, { RAZORPAY_KEY_ID: "rzp_live_x", RAZORPAY_KEY_SECRET: "s", RAZORPAY_WEBHOOK_SECRET: "w" });
+      delete process.env.PAYMENTS_COLLECT;
+      assert.strictEqual(payments.enabled(), false, "the wallet's keys must not open pooled collection");
+      assert.strictEqual(require("../src/billing/service").canSell(), true, "the wallet itself can sell");
+      process.env.PAYMENTS_COLLECT = "on";
+      assert.strictEqual(payments.enabled(), true, "only the owner's explicit switch does");
+    } finally {
+      const names = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "PAYMENTS_COLLECT", "RAZORPAY_WEBHOOK_SECRET"];
+      names.forEach((n, i) => { if (keep[i] === undefined) delete process.env[n]; else process.env[n] = keep[i]; });
+    }
+  });
+
   await atest("publishing a build has its own key once one is set", () => {
     const { requirePublishKey } = require("../src/middleware/adminKey");
     const keep = [process.env.ADMIN_KEY, process.env.APK_PUBLISH_KEY];
