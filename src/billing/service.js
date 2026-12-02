@@ -167,13 +167,18 @@ async function summary(userId) {
   if (m === "off") return { enabled: false };
   const growth = require("./growth");
   // Welcome credits arrive the first time the wallet is opened or charged.
-  await growth.welcome(userId).catch((e) => console.warn("wallet: welcome failed:", e.message));
+  const welcomed = await growth.welcome(userId).catch((e) => { console.warn("wallet: welcome failed:", e.message); return false; });
+  const streak = await growth.daily(userId).catch((e) => { console.warn("wallet: daily gift failed:", e.message); return null; });
   const b = await balance(userId);
   const [prices, plans, packs, rows] = await Promise.all([table("prices"), table("plans"), table("packs"), store.ledger(userId, 30)]);
-  const extra = await growth.status(userId, { wallet: b.w, total: b.total })
+  const extra = await growth.status(userId, { wallet: b.w, total: b.total, streak })
     .catch((e) => { console.warn("wallet: growth status failed:", e.message); return {}; });
+  // Rupees a credit is worth at the smallest pack's price, for "worth Rs 50".
+  const cheapest = packs.length ? Math.min(...packs.map((x) => x.pricePaise / Math.max(1, x.credits))) : 0;
   return {
     ...extra,
+    welcomed: Boolean(welcomed),
+    paisePerCredit: Math.round(cheapest * 100) / 100,
     enabled: true,
     enforced: m === "enforce",
     canBuy: canSell(),

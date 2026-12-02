@@ -31,6 +31,9 @@ const DEFAULTS = {
   trialDays: 14,
   trialCredits: 3000,
   lowAt: 60, // "running low" below this many credits
+  streakStep: 5, // a day's return gift: this many credits times the days in a row...
+  streakMax: 25, // ...up to this
+  streakWeek: 100, // and this on every 7th day in a row
 };
 const TRIAL_PERSONAS = new Set(["doctor", "advocate", "business", "professional"]);
 
@@ -60,6 +63,11 @@ function migrate() {
         at          BIGINT  NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+      CREATE TABLE IF NOT EXISTS wallet_streaks (
+        user_id  INTEGER PRIMARY KEY,
+        last_day TEXT    NOT NULL,
+        days     INTEGER NOT NULL
+      );
     `)).catch((e) => { migrated = null; throw e; });
   }
   return migrated;
@@ -168,8 +176,49 @@ async function startTrial(userId) {
   return { plan: "professional", days: c.trialDays, credits: c.trialCredits };
 }
 
+/**
+ * COMING BACK (owner, 2026-12-02): the first time the app asks for the
+ * wallet on an India day, the person gets a small gift that grows with
+ * the days in a row, and a larger one every seventh day. A missed day
+ * starts again at one. Verified numbers only, like every gift here.
+ * `justEarned` is true only in the answer that gave the gift, so the
+ * phone celebrates once.
+ */
+function dayBefore(day) {
+  return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+async function checkin(userId, c, u, now = Date.now()) {
+  if (!c.streakStep || !u || !u.phone_verified_at) return { days: 0, bonus: 0, justEarned: false };
+  const uid = Number(userId);
+  const today = store.indiaDay(now);
+  // One statement decides the day: two requests at once cannot both earn it.
+  const row = await one(
+    `INSERT INTO wallet_streaks (user_id, last_day, days) VALUES ($1,$2,1)
+     ON CONFLICT (user_id) DO UPDATE SET
+       days = CASE WHEN wallet_streaks.last_day = $3 THEN wallet_streaks.days + 1 ELSE 1 END,
+       last_day = $2
+     WHERE wallet_streaks.last_day <> $2
+     RETURNING days`, [uid, today, dayBefore(today)]);
+  if (!row) {
+    const have = await one("SELECT days FROM wallet_streaks WHERE user_id = $1", [uid]);
+    return { days: have ? Number(have.days) : 0, bonus: 0, justEarned: false, ...nextGift(c, have ? Number(have.days) : 0) };
+  }
+  const days = Number(row.days);
+  const bonus = giftFor(c, days);
+  const given = await store.addPack(uid, bonus, {
+    what: days % 7 === 0 ? `${days} days in a row` : (days > 1 ? `Day ${days} in a row` : "Daily gift"),
+    ref: `streak-${uid}-${today}` });
+  return { days, bonus: given ? bonus : 0, justEarned: Boolean(given), ...nextGift(c, days) };
+}
+function giftFor(c, days) {
+  return Math.min(c.streakStep * days, c.streakMax) + (days % 7 === 0 ? c.streakWeek : 0);
+}
+function nextGift(c, days) {
+  return { tomorrow: giftFor(c, days + 1), weekAt: (Math.floor(days / 7) + 1) * 7, weekBonus: c.streakWeek };
+}
+
 /** What the phone shows about invites, the trial, and running low. */
-async function status(userId, { wallet, total } = {}) {
+async function status(userId, { wallet, total, streak } = {}) {
   await migrate();
   const c = await config();
   const u = await userRow(userId);
@@ -180,6 +229,9 @@ async function status(userId, { wallet, total } = {}) {
   const joined = Number(mine.n);
   return {
     low: total != null && total < c.lowAt,
+    streak: streak || { days: 0, bonus: 0, justEarned: false },
+    // What the gifts are worth, at the smallest pack's price.
+    welcome: c.welcome,
     invite: {
       code,
       // Where a friend gets the app (APP_INVITE_URL); empty = the code alone is shared.
@@ -221,6 +273,12 @@ async function funnel() {
  * A friend's record keeps the bare id of the person who invited them (it
  * is the friend's row, and it stops the friend entering a second code).
  */
-const USER_TABLES = [["referral_codes", "user_id"], ["referrals", "referred_id"]];
+const USER_TABLES = [["referral_codes", "user_id"], ["referrals", "referred_id"], ["wallet_streaks", "user_id"]];
 
-module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, GrowthError, USER_TABLES };
+/** Today's coming-back gift, if it has not been given yet. */
+async function daily(userId, now) {
+  await migrate();
+  return checkin(userId, await config(), await userRow(userId), now);
+}
+
+module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, daily, giftFor, GrowthError, USER_TABLES };
