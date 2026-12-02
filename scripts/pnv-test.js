@@ -234,6 +234,27 @@ async function atest(name, fn) {
     }
   });
 
+  await atest("skipping the number step is remembered on the account, only while testing", async () => {
+    const C = await db.createUser({ email: `skip-${tail}@example.test`, name: "Skip" });
+    try {
+      assert.strictEqual((await call(C.id, "POST", "/skip", {})).status, 403, "refused with the switch off");
+      assert.strictEqual(db.publicUser(await db.findById(C.id)).phoneSkipped, false);
+      process.env.ALLOW_DEV_PHONE_VERIFY = "true";
+      const r = await call(C.id, "POST", "/skip", {});
+      assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+      assert.strictEqual(r.body.user.phoneSkipped, true);
+      assert.strictEqual(r.body.user.phoneVerified, false, "no number is claimed");
+      assert.strictEqual((await row(C.id)).phone_number, null);
+      // Signing in again reads the same account: still not asked.
+      assert.strictEqual(db.publicUser(await db.findById(C.id)).phoneSkipped, true);
+      delete process.env.ALLOW_DEV_PHONE_VERIFY;
+      assert.strictEqual(db.publicUser(await db.findById(C.id)).phoneSkipped, false, "lapses with the switch");
+    } finally {
+      delete process.env.ALLOW_DEV_PHONE_VERIFY;
+      await db.run("DELETE FROM users WHERE id = $1", [C.id]).catch(() => {});
+    }
+  });
+
   await atest("no route in the app's phone verification talks about a code any more", () => {
     const src = require("fs").readFileSync(require.resolve("../src/routes/phone"), "utf8");
     assert.doesNotMatch(src, /verifyIdToken|\bOTP\b/);

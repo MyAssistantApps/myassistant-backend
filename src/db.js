@@ -147,6 +147,10 @@ async function init() {
     -- Verification, routes/phone.js)? NULL means
     -- unverified, which the API treats as not having one at all.
     ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at BIGINT;
+    -- TESTING (owner, 2026-12-02): the number step was skipped at
+    -- registration. Remembered on the ACCOUNT so signing in again, on any
+    -- phone, does not ask again (routes/phone.js POST /skip).
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_skipped_at BIGINT;
     -- NEARBY (2026-10-01, people/nearby.js): the switch to be found by
     -- people around, and a COARSE position (two decimals, ~1 km) with
     -- its area name, kept only while the switch is on.
@@ -626,6 +630,11 @@ function publicUser(u) {
     // has to decide what counts as verified.
     phone: u.phone_number || null,
     phoneVerified: Boolean(u.phone_verified_at),
+    // The number step is asked ONCE, at registration (owner, 2026-12-02).
+    // An account that skipped it while the testing switch is on is not
+    // asked again at sign-in; the skip stops counting when the switch goes
+    // off for the market release.
+    phoneSkipped: Boolean(u.phone_skipped_at) && process.env.ALLOW_DEV_PHONE_VERIFY === "true",
     // What the user does (users/persona.js). '' = not chosen yet, and the
     // app asks before anything else. Sent here so the very first frame
     // after sign-in already knows which workspaces to show.
