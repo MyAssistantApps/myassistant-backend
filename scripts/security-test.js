@@ -478,9 +478,10 @@ async function mount(router, userId = 1) {
         const r = await q(pattern);
         assert.ok(!r.match, `"${pattern}" matched ${JSON.stringify(r.match)}`);
       }
+      // Owner, 2026-11-28: a name never gives out another user's number;
+      // only the person's own contacts resolve.
       const real = await q(`Zqx${tag}`);
-      assert.strictEqual(real.match && real.match.name, `Zqx${tag} Target`,
-        "a registered user's real first name must still resolve");
+      assert.ok(!real.match, "another user's number must not be found by their name");
     } finally {
       await srv.close();
     }

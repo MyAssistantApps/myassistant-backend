@@ -37,8 +37,10 @@ const DEFAULTS = {
     call_minute: 250,        // an AI phone call placed for the user
   },
   plans: [
-    { id: "free", name: "Free", pricePaise: 0, credits: 0, freeDaily: 100, liveVoice: false,
-      blurb: "100 credits a day. Standard voice." },
+    // 50 a day (owner, 2026-12-02): at 100 a free account could cost about
+    // Rs 85 a month. New accounts also get welcome credits (growth.js).
+    { id: "free", name: "Free", pricePaise: 0, credits: 0, freeDaily: 50, liveVoice: false,
+      blurb: "50 credits a day. Standard voice." },
     { id: "plus", name: "Plus", pricePaise: 19900, credits: 1500, freeDaily: 100, liveVoice: true,
       blurb: "1,500 credits a month, live voice." },
     { id: "pro", name: "Pro", pricePaise: 49900, credits: 5000, freeDaily: 100, liveVoice: true,
@@ -102,6 +104,7 @@ async function charge(userId, credits, what) {
   try {
     const m = await mode();
     if (m === "off" || !userId || !(credits > 0)) return null;
+    await require("./growth").welcome(userId).catch(() => {});
     const w = await store.get(userId);
     const plan = await planOf(w.plan);
     return await store.spend(userId, credits, { what, freeDaily: plan.freeDaily });
@@ -162,9 +165,15 @@ async function allowed(userId, action) {
 async function summary(userId) {
   const m = await mode();
   if (m === "off") return { enabled: false };
+  const growth = require("./growth");
+  // Welcome credits arrive the first time the wallet is opened or charged.
+  await growth.welcome(userId).catch((e) => console.warn("wallet: welcome failed:", e.message));
   const b = await balance(userId);
   const [prices, plans, packs, rows] = await Promise.all([table("prices"), table("plans"), table("packs"), store.ledger(userId, 30)]);
+  const extra = await growth.status(userId, { wallet: b.w, total: b.total })
+    .catch((e) => { console.warn("wallet: growth status failed:", e.message); return {}; });
   return {
+    ...extra,
     enabled: true,
     enforced: m === "enforce",
     canBuy: canSell(),
@@ -285,5 +294,5 @@ async function grant(userId, { plan, credits, days, note }) {
 
 module.exports = {
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
-  summary, buy, onWebhook, grant, canSell, BuyError, MODES,
+  summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES,
 };
