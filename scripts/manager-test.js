@@ -265,8 +265,10 @@ async function test(name, fn) {
     await manager.decide({ text: "set an alarm for 6", session });
     assert.strictEqual(session.persona, null);
   });
-  await test("the Manager switch tools are gone", () => {
-    assert.ok(!registry.get("hand_to_manager") && !registry.get("hand_back_to_assistant"));
+  await test("the old persona switch is gone; the Manager is one answer, with no way to keep the conversation", () => {
+    // hand_to_manager is back as an escalation (agents/escalation.js, owner
+    // 2026-12-02): one better answer in another voice, then the assistant.
+    assert.ok(!registry.get("hand_back_to_assistant"));
     assert.ok(!registry.get("talk_as_agent"));
   });
 
@@ -292,6 +294,76 @@ async function test(name, fn) {
   });
   await test("an unknown tool is not safe", () => {
     assert.ok(!registry.isParallelSafe("no_such_tool"));
+  });
+
+  // THE MANAGER, AS AN ESCALATION (agents/escalation.js, owner 2026-12-02).
+  const esc = require("../src/agents/escalation");
+  await test("the Manager is offered to the live voice of a new enough build only", () => {
+    assert.ok(esc.offered({ mode: "live", build: esc.MIN_BUILD }));
+    assert.ok(!esc.offered({ mode: "live", build: esc.MIN_BUILD - 1 }), "an older build cannot say it in his voice");
+    assert.ok(!esc.offered({ mode: "voice", build: esc.MIN_BUILD + 5 }), "not the classic voice");
+    assert.ok(!esc.offered({ mode: "chat", build: esc.MIN_BUILD + 5 }), "not typed turns");
+    process.env.MANAGER = "off";
+    assert.ok(!esc.offered({ mode: "live", build: esc.MIN_BUILD }));
+    delete process.env.MANAGER;
+  });
+  await test("hand_to_manager is a registered tool, near the front of the live list", () => {
+    assert.ok(registry.get("hand_to_manager"));
+    const names = require("../src/ai/liveTools").liveNames(registry.list(), { must: [] });
+    assert.ok(names.includes("hand_to_manager"));
+  });
+  await test("the Manager's voice is the other gender to the assistant's, never the same voice", () => {
+    const { byId } = require("../src/ai/liveVoices");
+    assert.strictEqual(byId(esc.managerVoice({ voice: "marin" })).gender, "male");
+    assert.strictEqual(byId(esc.managerVoice({ voice: "cedar" })).gender, "female");
+    assert.strictEqual(byId(esc.managerVoice({ voice: "", gender: "female" })).gender, "male");
+    assert.strictEqual(byId(esc.managerVoice({})).gender, "male", "an unknown assistant voice is treated as hers");
+    assert.notStrictEqual(esc.managerVoice({ voice: "ash" }), "ash");
+    assert.notStrictEqual(esc.managerVoice({ voice: "sage" }), "sage");
+  });
+  await test("his answer comes from the strong model, over a fresh search", async () => {
+    const seen = {};
+    const out = await esc.answer(
+      { request: "Dr Ajit Shetty, orthopaedic surgeon in Leeds: his contact details", tried: "I could not find him", assistant: "Zara", owner: "Hari", language: "English" },
+      {
+        model: "strong-model",
+        search: async (q) => { seen.q = q; return { ok: true, data: [{ title: "Answer", snippet: "He consults at Spire Methley Park Hospital, Methley Lane, Leeds LS26 9HG. ".repeat(8), url: "https://example.org/a" }] }; },
+        deepRead: async () => { seen.deep = true; return []; },
+        chat: async (o) => { seen.chat = o; return { text: "Manager here. He consults at **Spire Methley Park Hospital**, Leeds.  Zara is with you again." }; },
+      });
+    assert.ok(out.ok && out.searched);
+    assert.ok(/Dr Ajit Shetty/.test(seen.q));
+    assert.strictEqual(seen.chat.model, "strong-model");
+    assert.ok(/Spire Methley Park/.test(seen.chat.messages[0].content), "the evidence reaches the model");
+    assert.ok(/ALREADY ANSWERED: I could not find him/.test(seen.chat.messages[0].content));
+    assert.ok(/Manager here/.test(seen.chat.system) && /Zara/.test(seen.chat.system) && /Never invent/.test(seen.chat.system));
+    assert.ok(!seen.deep, "a full search answer needs no second read");
+    assert.strictEqual(out.say, "Manager here. He consults at Spire Methley Park Hospital, Leeds. Zara is with you again.", "no markdown is read aloud");
+  });
+  await test("a thin search is read more deeply; a silent model leaves the search's own words", async () => {
+    let deep = false;
+    const out = await esc.answer({ request: "fare from Bengaluru to Mangaluru tomorrow" }, {
+      model: "m",
+      search: async () => ({ ok: true, speak: "Flights start at 7:15 AM.", data: [{ title: "Fares", snippet: "from 3,200", url: "https://example.org/f" }] }),
+      deepRead: async () => { deep = true; return [{ site: "example.org", url: "https://example.org/f", lines: ["07:15 IndiGo 3,200"] }]; },
+      chat: async () => { throw new Error("busy"); },
+    });
+    assert.ok(deep);
+    assert.ok(out.ok && /^Manager here\. Flights start at 7:15 AM\./.test(out.say));
+  });
+  await test("nothing found and no model: the assistant is told to carry on herself", async () => {
+    const out = await esc.answer({ request: "anything" }, { model: "m", search: async () => null, chat: async () => ({ text: "" }) });
+    assert.ok(!out.ok);
+    assert.ok(!(await esc.answer({ request: "  " }, {})).ok);
+  });
+  await test("a long answer stops at the end of a sentence", async () => {
+    const out = await esc.answer({ request: "x" }, { model: "m", search: async () => null, chat: async () => ({ text: "Manager here. " + "This is one more sentence of it. ".repeat(60) }) });
+    assert.ok(out.say.length <= 900 && out.say.endsWith("."));
+  });
+  await test("the live rule: your manager is the Manager, a named manager is a phone call", () => {
+    const rule = esc.managerRule("Zara");
+    assert.ok(/hand_to_manager/.test(rule) && /place_phone_call/.test(rule) && /third time/.test(rule) && /Zara/.test(rule));
+    assert.ok(/ALREADY said this/.test(esc.afterNote("Zara")) && /Do not repeat/.test(esc.afterNote("Zara")));
   });
 
   console.log(`\n${passed} passed${process.exitCode ? " — FAILURES above" : ""}`);

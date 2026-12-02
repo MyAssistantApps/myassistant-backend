@@ -21,6 +21,9 @@ const LIVE_MAX = 40;
 // joins, after these, while there is room.
 const LIVE_ORDER = [
   "stay_silent", "end_conversation",
+  // "Call your manager" (agents/escalation.js); context.js takes it out
+  // again for a build that cannot say it in the Manager's voice.
+  "hand_to_manager",
   "read_webpage", "do_in_app",
   "web_search", "get_weather", "find_places_nearby", "get_current_location",
   "create_reminder", "list_reminders", "schedule_task", "set_alarm", "set_timer",

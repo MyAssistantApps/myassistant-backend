@@ -560,6 +560,10 @@ async function prepare(uid, body) {
     if (plan.via !== "skip") console.log(`ai: manager ${plan.via} -> ${plan.agents.join("+") || "none"} (${plan.ms}ms)`);
     decls = registry.declarations({ userId: uid, deviceCaps: s.device.caps || null, only });
   }
+  // THE MANAGER (agents/escalation.js): the live voice of a build that can
+  // say his words in his own voice, and nowhere else.
+  const escalation = require("../agents/escalation");
+  if (!escalation.offered({ mode, build })) decls = decls.filter((d) => d.name !== escalation.TOOL);
   const tools = decls.map((d) => ({ name: d.name, description: d.description, parameters: jsonSchema(d.parameters) }));
   tm.mark("tools");
 
@@ -597,6 +601,8 @@ async function prepare(uid, body) {
         : voiceRules(assistantName, preferred, build, { declared: decls.map((d) => d.name) })) +
       (expressive ? "\n\n" + EXPRESSIVE_SPEECH : "") +
       "\n\n" + require("../agents/appGuide").appGuide(assistantName) +
+      (decls.some((d) => d.name === "hand_to_manager")
+        ? "\n\n" + require("../agents/escalation").managerRule(assistantName) : "") +
       (limits ? "\n\n" + limits : "") +
       voiceTail({ unreadMessages: unread, personalContext, tzOffsetMin: tz, languageAsk }) +
       thisTurn;
