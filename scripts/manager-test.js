@@ -235,6 +235,12 @@ async function test(name, fn) {
     const p = await manager.decide({ text: "can you sort out the thing we talked about" });
     assert.deepStrictEqual([p.via, p.agents.length], ["none", 0]);
   });
+  await test("an assistant nobody named is Aira", () => {
+    const ctx = require("../src/users/context");
+    assert.strictEqual(ctx.DEFAULT_ASSISTANT_NAME, "Aira");
+    assert.strictEqual(ctx.nameOrDefault("assistant"), "Aira");
+    assert.strictEqual(ctx.nameOrDefault("Zara"), "Zara");
+  });
   await test("the agents get a map of the app", () => {
     const g = require("../src/agents/appGuide").appGuide("Maya");
     assert.ok(/Home, Hub/.test(g) && !/Design/.test(g));

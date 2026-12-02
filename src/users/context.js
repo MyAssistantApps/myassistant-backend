@@ -9,7 +9,7 @@
  *   users               widened profile (profession, organisation,
  *                       location, preferred_language, timezone)
  *   assistant_profiles  the assistant's own identity per user
- *                       (name — e.g. "Maya" — gender, voice, style)
+ *                       (name — e.g. "Aira" — gender, voice, style)
  *   user_instructions   standing rules ("always ask before sending
  *                       messages", "call me Dhanu"), soft-deletable
  */
@@ -406,12 +406,13 @@ async function markLanguageAsked(userId, whenMs) {
 }
 
 /**
- * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01): Maya. A
+ * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01; Aira since 2026-12-02,
+ * owner: "change name of Maya to something new", was Maya). A
  * reviewed conversation had her answer "My name is Assistant" three times
  * for someone who had not named her; the old placeholder "Assistant" still
  * stored for some users counts as no name.
  */
-const DEFAULT_ASSISTANT_NAME = "Maya";
+const DEFAULT_ASSISTANT_NAME = "Aira";
 function nameOrDefault(name) {
   const n = String(name || "").trim();
   return n && n.toLowerCase() !== "assistant" ? n : DEFAULT_ASSISTANT_NAME;

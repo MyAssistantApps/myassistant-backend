@@ -2322,13 +2322,13 @@ function registerBuiltins() {
     name: "configure_assistant",
     description:
       "Change the ASSISTANT's own identity when the user asks — its name " +
-      "('I'll call you Maya'), gender presentation, or communication style " +
+      "('I'll call you Aira'), gender presentation, or communication style " +
       "(concise/friendly/formal).",
     risk: "medium",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "New assistant name, e.g. Maya" },
+        name: { type: "string", description: "New assistant name, e.g. Aira" },
         gender: { type: "string", description: "female, male or neutral" },
         style: { type: "string", description: "concise, friendly or formal" },
       },
