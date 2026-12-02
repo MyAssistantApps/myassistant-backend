@@ -29,8 +29,8 @@
  *                error is the old behaviour, never a failed turn.
  *
  * ONE ASSISTANT, NOTHING VISIBLE (owner, 2026-11-01: "let most of the task
- * be done by one AI model only, i.e. Maya … the user should not be able to
- * see the underlying agents, even in the UI"). Every turn is Maya's, on
+ * be done by one AI model only, i.e. Aira … the user should not be able to
+ * see the underlying agents, even in the UI"). Every turn is Aira's, on
  * the one chat model: the specialists are only tool groups and short notes
  * inside her own turn, never another voice, name or screen. The phone is
  * told no agents (controlFor), "talk to your manager" is gone, and the one
@@ -246,16 +246,16 @@ async function decide({ text, owner = true, skip = false, session = null, histor
     ? session.manager.agents : null;
   if (prev && FOLLOW_UP.test(text)) return done(prev, "carry");
 
-  // MAYA FIRST (owner, 2026-10-31: "if Maya is able to take the decision,
-  // don't move to the manager"). One specialist's words: Maya does it
+  // AIRA FIRST (owner, 2026-10-31: "if Aira is able to take the decision,
+  // don't move to the manager"). One specialist's words: Aira does it
   // herself, with that specialist's tools at hand and no hand-off. Only a
   // request spanning two or more specialists goes through the manager.
   // Several parts ("order biryani and tell Ravi") are still hers: their
   // tools are offered together and she does each part herself.
   const ruled = byRules(text);
-  if (ruled.length) return done(ruled, "maya");
+  if (ruled.length) return done(ruled, "aira");
 
-  // Nothing matched: Maya answers on her own. Asking a model which
+  // Nothing matched: Aira answers on her own. Asking a model which
   // specialist to use cost a call and ~1 s on every such turn; it is opt-in
   // now (AI_MANAGER_MODEL=on).
   if (SMALL_TALK.test(text) || String(text).trim().split(/\s+/).length < 3) return done([], "none");
@@ -290,7 +290,7 @@ function toolsFor(plan, { base = [], must = [], live = null, cap = 40 } = {}) {
 }
 
 /**
- * The THIS TURN note: Maya's own guidance for the kinds of work in this
+ * The THIS TURN note: Aira's own guidance for the kinds of work in this
  * request — no hand-off, no team. Nothing for a single kind of work (its
  * tools are already offered).
  */
@@ -307,7 +307,7 @@ function briefFor(plan, { assistant = "the assistant" } = {}) {
  * installed builds, which read it).
  */
 function controlFor() {
-  return { via: "maya", agents: [], toolAgent: {} };
+  return { via: "aira", agents: [], toolAgent: {} };
 }
 
 module.exports = { decide, toolsFor, briefFor, controlFor, byRules, SPECIALISTS, ESSENTIAL, FOLLOW_UP, SMALL_TALK, enabled };

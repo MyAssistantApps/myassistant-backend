@@ -38,7 +38,7 @@ const VOICE_GENDER = {
 /** The names people actually pick, including the Indian ones. */
 const NAME_GENDER = {
   // female
-  maya: "female", maria: "female", anjali: "female", meera: "female",
+  aira: "female", maya: "female", maria: "female", anjali: "female", meera: "female",
   mira: "female", kavya: "female", divya: "female", priya: "female",
   pooja: "female", sneha: "female", asha: "female", usha: "female",
   lakshmi: "female", laxmi: "female", saraswati: "female", radha: "female",

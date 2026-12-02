@@ -9,7 +9,7 @@
  *   users               widened profile (profession, organisation,
  *                       location, preferred_language, timezone)
  *   assistant_profiles  the assistant's own identity per user
- *                       (name — e.g. "Maya" — gender, voice, style)
+ *                       (name — e.g. "Aira" — gender, voice, style)
  *   user_instructions   standing rules ("always ask before sending
  *                       messages", "call me Dhanu"), soft-deletable
  */
@@ -406,15 +406,19 @@ async function markLanguageAsked(userId, whenMs) {
 }
 
 /**
- * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01): Maya. A
+ * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01; the name
+ * itself chosen by the owner, 2026-12-02): Aira. A
  * reviewed conversation had her answer "My name is Assistant" three times
  * for someone who had not named her; the old placeholder "Assistant" still
- * stored for some users counts as no name.
+ * stored for some users counts as no name. So does the former default
+ * (owner, 2026-12-02: "rename" the accounts that still have it saved), which
+ * setup used to suggest first: those accounts are Aira too.
  */
-const DEFAULT_ASSISTANT_NAME = "Maya";
+const NOT_A_NAME = new Set(["assistant", "ma" + "ya"]);
+const DEFAULT_ASSISTANT_NAME = "Aira";
 function nameOrDefault(name) {
   const n = String(name || "").trim();
-  return n && n.toLowerCase() !== "assistant" ? n : DEFAULT_ASSISTANT_NAME;
+  return n && !NOT_A_NAME.has(n.toLowerCase()) ? n : DEFAULT_ASSISTANT_NAME;
 }
 
 module.exports = {

@@ -121,7 +121,7 @@ async function test(name, fn) {
   await test("a yes keeps them", async () => {
     const session = {};
     const first = await manager.decide({ text: "send 200 rupees to amma on upi", session });
-    assert.strictEqual(first.via, "maya");
+    assert.strictEqual(first.via, "aira");
     const next = await manager.decide({ text: "yes do it", session });
     assert.strictEqual(next.via, "carry");
     assert.deepStrictEqual(next.agents, first.agents);
@@ -134,7 +134,7 @@ async function test(name, fn) {
   await test("a new subject is routed fresh, not carried", async () => {
     const session = { manager: { agents: ["commerce"], at: Date.now() } };
     const next = await manager.decide({ text: "what's the weather tomorrow in Pune", session });
-    assert.strictEqual(next.via, "maya");
+    assert.strictEqual(next.via, "aira");
     assert.ok(next.agents.includes("info"));
   });
 
@@ -212,33 +212,41 @@ async function test(name, fn) {
 
   console.log("(h) what the phone shows: no agents");
   await test("the phone is never told about agents", () => {
-    const none = { via: "maya", agents: [], toolAgent: {} };
-    assert.deepStrictEqual(manager.controlFor({ agents: ["commerce", "comms"], via: "maya" }, ["order_food"]), none);
+    const none = { via: "aira", agents: [], toolAgent: {} };
+    assert.deepStrictEqual(manager.controlFor({ agents: ["commerce", "comms"], via: "aira" }, ["order_food"]), none);
     assert.deepStrictEqual(manager.controlFor(null), none);
   });
 
-  console.log("(j) Maya first: the manager only when needed");
-  await test("one specialist's words: Maya handles it, no team note", async () => {
+  console.log("(j) Aira first: the manager only when needed");
+  await test("one specialist's words: Aira handles it, no team note", async () => {
     const p = await manager.decide({ text: "set an alarm for 6 am" });
-    assert.deepStrictEqual([p.via, p.agents.join(",")], ["maya", "planner"]);
+    assert.deepStrictEqual([p.via, p.agents.join(",")], ["aira", "planner"]);
     assert.strictEqual(manager.briefFor(p), "");
     assert.ok(manager.toolsFor(p, { base: [], live }).includes("set_alarm"), "its tools are still offered");
   });
-  await test("several kinds of work: still Maya, with every part's tools", async () => {
+  await test("several kinds of work: still Aira, with every part's tools", async () => {
     const p = await manager.decide({ text: "order biryani and tell Ravi I'm running late" });
-    assert.strictEqual(p.via, "maya");
+    assert.strictEqual(p.via, "aira");
     assert.ok(p.agents.length >= 2);
     const out = manager.toolsFor(p, { base: [], live, cap: 40 });
     assert.ok(out.includes("order_food") && out.includes("send_agent_message"));
   });
-  await test("nothing matched: Maya answers, no model call by default", async () => {
+  await test("nothing matched: Aira answers, no model call by default", async () => {
     const p = await manager.decide({ text: "can you sort out the thing we talked about" });
     assert.deepStrictEqual([p.via, p.agents.length], ["none", 0]);
   });
+  await test("an assistant nobody named is Aira", () => {
+    const ctx = require("../src/users/context");
+    assert.strictEqual(ctx.DEFAULT_ASSISTANT_NAME, "Aira");
+    assert.strictEqual(ctx.nameOrDefault("assistant"), "Aira");
+    assert.strictEqual(ctx.nameOrDefault("Zara"), "Zara");
+    // The former default, saved by setup's first suggestion, is Aira too.
+    assert.strictEqual(ctx.nameOrDefault(" Ma" + "ya "), "Aira");
+  });
   await test("the agents get a map of the app", () => {
-    const g = require("../src/agents/appGuide").appGuide("Maya");
+    const g = require("../src/agents/appGuide").appGuide("Aira");
     assert.ok(/Home, Hub/.test(g) && !/Design/.test(g));
-    assert.ok(/only assistant/.test(g) && /Never mention agents/.test(g), "Maya never presents a team");
+    assert.ok(/only assistant/.test(g) && /Never mention agents/.test(g), "Aira never presents a team");
     assert.ok(!/Your agents|specialist agents —|The owner sees the team/.test(g));
     assert.ok(g.length < 1600);
   });
@@ -250,7 +258,7 @@ async function test(name, fn) {
     assert.notStrictEqual(p.via, "manager");
     assert.strictEqual(p.addressed, undefined);
     assert.ok(!session.persona);
-    assert.deepStrictEqual(manager.controlFor(p), { via: "maya", agents: [], toolAgent: {} });
+    assert.deepStrictEqual(manager.controlFor(p), { via: "aira", agents: [], toolAgent: {} });
   });
   await test("an old session still marked by the Manager goes back to the assistant", async () => {
     const session = { persona: { id: "manager", at: Date.now() } };
