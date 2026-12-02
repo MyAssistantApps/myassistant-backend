@@ -160,6 +160,7 @@ const USER_TABLES = [
   // account, unpaid cashback included (cashback_payouts: NOT_PERSONAL).
   ["cashback_txns", "user_id"],
   ...require("../billing/store").USER_TABLES, // the wallet and its history (2026-11-28)
+  ...require("../billing/growth").USER_TABLES, // invite code and who invited whom (2026-12-02)
   ...require("../services/callCode").USER_TABLES, // verification-call codes (hashed)
   ["pending_pushes", "user_id"], // notifications still waiting for a device
   ["user_devices", "user_id"], // phone model, OS, permissions

@@ -1,0 +1,224 @@
+/**
+ * ─────────────────────────────────────────────────────────────────────────
+ *  THE WALLET — HOW IT GROWS (owner, 2026-12-02: "implement the changes
+ *  that you recommended").
+ *
+ *  WELCOME   credits once, when a new account has a verified number. A
+ *            number belongs to one account, so the gift cannot be farmed
+ *            by making accounts.
+ *  REFERRAL  everyone has a code. A NEW account (inside redeemDays) with a
+ *            verified number enters a friend's code once: both get credits.
+ *            A person is rewarded for at most maxReferrals friends.
+ *  TRIAL     the Professional plan for trialDays, once, for an account
+ *            whose work is a practice or a business and that is on Free.
+ *
+ *  Everything here adds bought-pot credits or a plan through the wallet's
+ *  own store, with a reference, so a repeat is applied once. Amounts live
+ *  in billing_settings "growth" and can be changed without a deploy.
+ *  Nothing runs while the wallet is off.
+ * ─────────────────────────────────────────────────────────────────────────
+ */
+const crypto = require("crypto");
+const { query, one, run } = require("../db");
+const store = require("./store");
+
+const DEFAULTS = {
+  welcome: 500, // credits, once
+  referrer: 500, // to the person whose code was used
+  friend: 500, // to the new person who used it
+  maxReferrals: 20,
+  redeemDays: 30, // how long after signing up a code can be entered
+  trialDays: 14,
+  trialCredits: 3000,
+  lowAt: 60, // "running low" below this many credits
+};
+const TRIAL_PERSONAS = new Set(["doctor", "advocate", "business", "professional"]);
+
+async function config() {
+  const v = (await store.settings()).get("growth");
+  const out = { ...DEFAULTS };
+  if (v && typeof v === "object") {
+    for (const k of Object.keys(DEFAULTS)) {
+      if (Number.isInteger(v[k]) && v[k] >= 0 && v[k] <= 1_000_000) out[k] = v[k];
+    }
+  }
+  return out;
+}
+
+let migrated = null;
+function migrate() {
+  if (!migrated) {
+    migrated = store.migrate().then(() => run(`
+      CREATE TABLE IF NOT EXISTS referral_codes (
+        user_id    INTEGER PRIMARY KEY,
+        code       TEXT NOT NULL UNIQUE,
+        created_at BIGINT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS referrals (
+        referred_id INTEGER PRIMARY KEY,
+        referrer_id INTEGER NOT NULL,
+        at          BIGINT  NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+    `)).catch((e) => { migrated = null; throw e; });
+  }
+  return migrated;
+}
+
+class GrowthError extends Error {
+  constructor(code, message, status = 409) { super(message); this.code = code; this.status = status; }
+}
+
+// No 0/O/1/I/L: a code is read out and typed.
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function newCode() {
+  const b = crypto.randomBytes(7);
+  return Array.from(b, (x) => ALPHABET[x % ALPHABET.length]).join("");
+}
+
+async function codeFor(userId) {
+  await migrate();
+  const uid = Number(userId);
+  const have = await one("SELECT code FROM referral_codes WHERE user_id = $1", [uid]);
+  if (have) return have.code;
+  for (let i = 0; i < 5; i++) {
+    const r = await one(
+      `INSERT INTO referral_codes (user_id, code, created_at) VALUES ($1,$2,$3)
+       ON CONFLICT DO NOTHING RETURNING code`, [uid, newCode(), Date.now()]);
+    if (r) return r.code;
+    const again = await one("SELECT code FROM referral_codes WHERE user_id = $1", [uid]);
+    if (again) return again.code;
+  }
+  throw new Error("could not make a referral code");
+}
+
+const userRow = (userId) =>
+  one("SELECT id, created_at, phone_verified_at, persona FROM users WHERE id = $1", [Number(userId)]);
+
+/** The welcome credits, once, for an account with a verified number. */
+async function welcome(userId) {
+  const c = await config();
+  if (!c.welcome) return false;
+  const u = await userRow(userId);
+  if (!u || !u.phone_verified_at) return false;
+  return store.addPack(userId, c.welcome, { what: "Welcome credits", ref: `welcome-${Number(userId)}` });
+}
+
+async function canRedeem(userId, c, u) {
+  if (!u || !u.phone_verified_at) return false;
+  if (Date.now() - Number(u.created_at) > c.redeemDays * 86_400_000) return false;
+  return !(await one("SELECT 1 FROM referrals WHERE referred_id = $1", [Number(userId)]));
+}
+
+/** A new person enters a friend's code: both get credits, once. */
+async function redeem(userId, code) {
+  await migrate();
+  const c = await config();
+  const uid = Number(userId);
+  const typed = String(code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (typed.length < 5 || typed.length > 12) throw new GrowthError("code", "That invite code is not valid.", 400);
+  const owner = await one("SELECT user_id FROM referral_codes WHERE code = $1", [typed]);
+  if (!owner) throw new GrowthError("code", "That invite code is not valid.", 400);
+  const referrer = Number(owner.user_id);
+  if (referrer === uid) throw new GrowthError("own", "You cannot use your own invite code.");
+  const u = await userRow(uid);
+  if (!u) throw new GrowthError("user", "Sign in again to continue.", 401);
+  if (!u.phone_verified_at) throw new GrowthError("phone", "Verify your phone number to use an invite code.");
+  if (await one("SELECT 1 FROM referrals WHERE referred_id = $1", [uid])) {
+    throw new GrowthError("used", "An invite code has already been used on this account.");
+  }
+  if (Date.now() - Number(u.created_at) > c.redeemDays * 86_400_000) {
+    throw new GrowthError("late", `An invite code can be entered in the first ${c.redeemDays} days.`);
+  }
+  // Two people cannot invite each other for credits.
+  if (await one("SELECT 1 FROM referrals WHERE referred_id = $1 AND referrer_id = $2", [referrer, uid])) {
+    throw new GrowthError("code", "That invite code is not valid.", 400);
+  }
+  const made = await one(
+    `INSERT INTO referrals (referred_id, referrer_id, at) VALUES ($1,$2,$3)
+     ON CONFLICT (referred_id) DO NOTHING RETURNING referred_id`, [uid, referrer, Date.now()]);
+  if (!made) throw new GrowthError("used", "An invite code has already been used on this account.");
+  if (c.friend) await store.addPack(uid, c.friend, { what: "Invite code credits", ref: `invite-friend-${uid}` });
+  const n = Number((await one("SELECT COUNT(*)::int AS n FROM referrals WHERE referrer_id = $1", [referrer])).n);
+  let referrerPaid = false;
+  if (c.referrer && n <= c.maxReferrals) {
+    referrerPaid = await store.addPack(referrer, c.referrer, { what: "A friend joined with your code", ref: `invite-referrer-${uid}` });
+  }
+  return { friendCredits: c.friend, referrer, referrerPaid };
+}
+
+async function trialState(userId, c, u, wallet) {
+  if (!c.trialDays || !u || !TRIAL_PERSONAS.has(String(u.persona || ""))) return { available: false };
+  if (!wallet || wallet.plan !== "free") return { available: false };
+  await store.migrate();
+  const used = await one("SELECT 1 FROM wallet_ledger WHERE ref = $1", [`trial-${Number(userId)}`]);
+  return { available: !used, days: c.trialDays, credits: c.trialCredits, plan: "professional" };
+}
+
+/** Starts the Professional trial: once, from the Free plan. */
+async function startTrial(userId) {
+  const c = await config();
+  const u = await userRow(userId);
+  const w = await store.get(userId);
+  const t = await trialState(userId, c, u, w);
+  if (!t.available) throw new GrowthError("trial", "The free trial is not available on this account.");
+  const ok = await store.setPlan(userId, "professional", c.trialCredits, {
+    days: c.trialDays, what: `Professional plan, ${c.trialDays}-day trial`, ref: `trial-${Number(userId)}` });
+  if (!ok) throw new GrowthError("trial", "The free trial is not available on this account.");
+  return { plan: "professional", days: c.trialDays, credits: c.trialCredits };
+}
+
+/** What the phone shows about invites, the trial, and running low. */
+async function status(userId, { wallet, total } = {}) {
+  await migrate();
+  const c = await config();
+  const u = await userRow(userId);
+  const [code, mine] = await Promise.all([
+    codeFor(userId),
+    one("SELECT COUNT(*)::int AS n FROM referrals WHERE referrer_id = $1", [Number(userId)]),
+  ]);
+  const joined = Number(mine.n);
+  return {
+    low: total != null && total < c.lowAt,
+    invite: {
+      code,
+      friendCredits: c.friend,
+      yourCredits: c.referrer,
+      joined,
+      earned: Math.min(joined, c.maxReferrals) * c.referrer,
+      canRedeem: await canRedeem(userId, c, u),
+      needsNumber: !(u && u.phone_verified_at),
+    },
+    trial: await trialState(userId, c, u, wallet),
+  };
+}
+
+/** For the owner: where people are between signing up and paying. */
+async function funnel() {
+  await migrate();
+  const since = Date.now() - 30 * 86_400_000;
+  const a = await one(
+    `SELECT COUNT(*) FILTER (WHERE created_at > $1)::int AS signups30,
+            COUNT(*) FILTER (WHERE created_at > $1 AND phone_verified_at IS NOT NULL)::int AS verified30
+       FROM users`, [since]);
+  const b = await one(
+    `SELECT COUNT(DISTINCT user_id) FILTER (WHERE kind = 'spend')::int AS active30,
+            COUNT(*) FILTER (WHERE ref LIKE 'trial-%')::int AS trials30,
+            COUNT(*) FILTER (WHERE ref LIKE 'welcome-%')::int AS welcomes30
+       FROM wallet_ledger WHERE at > $1`, [since]);
+  const p = await one(
+    `SELECT COUNT(*)::int AS buyers, COUNT(*) FILTER (WHERE n > 1)::int AS repeat
+       FROM (SELECT user_id, COUNT(*) AS n FROM wallet_orders WHERE status = 'paid' GROUP BY user_id) t`);
+  const r = await one("SELECT COUNT(*) FILTER (WHERE at > $1)::int AS referrals30, COUNT(*)::int AS referrals FROM referrals", [since]);
+  return { signups30: a.signups30, verified30: a.verified30, active30: b.active30, trials30: b.trials30,
+    welcomes30: b.welcomes30, buyers: p.buyers, repeatBuyers: p.repeat, referrals30: r.referrals30, referrals: r.referrals };
+}
+
+/**
+ * Erasing an account: its code goes, and the record that IT was invited.
+ * A friend's record keeps the bare id of the person who invited them (it
+ * is the friend's row, and it stops the friend entering a second code).
+ */
+const USER_TABLES = [["referral_codes", "user_id"], ["referrals", "referred_id"]];
+
+module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, GrowthError, USER_TABLES };

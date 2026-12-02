@@ -19,9 +19,11 @@ const wrap = (fn) => async (req, res) => {
 };
 
 router.get("/", wrap(async (_req, res) => {
-  const [mode, prices, plans, packs, totals] = await Promise.all([
-    service.mode(), service.table("prices"), service.table("plans"), service.table("packs"), store.totals()]);
-  res.json({ mode, canSell: service.canSell(), prices, plans, packs, totals });
+  const growth = require("./growth");
+  const [mode, prices, plans, packs, totals, funnel, grow] = await Promise.all([
+    service.mode(), service.table("prices"), service.table("plans"), service.table("packs"), store.totals(),
+    growth.funnel(), growth.config()]);
+  res.json({ mode, canSell: service.canSell(), prices, plans, packs, totals, funnel, growth: grow });
 }));
 
 router.post("/mode", wrap(async (req, res) => {
@@ -46,6 +48,13 @@ router.put("/tables/:name", wrap(async (req, res) => {
       && Number.isInteger(x.pricePaise) && x.pricePaise >= 0 && Number.isInteger(x.credits) && x.credits >= 0);
     if (!ok) return res.status(400).json({ error: `${name} must be a list of {id, pricePaise, credits}` });
     if (name === "plans" && !v.some((x) => x.id === "free")) return res.status(400).json({ error: "a free plan is required" });
+  } else if (name === "growth") {
+    const D = require("./growth").DEFAULTS;
+    const ok = v && typeof v === "object" && !Array.isArray(v) && Object.entries(v).every(([k, n]) =>
+      k in D && Number.isInteger(n) && n >= 0 && n <= 1_000_000);
+    if (!ok) return res.status(400).json({ error: "growth must be whole numbers for known settings" });
+    await store.setSetting(name, v);
+    return res.json({ ok: true, value: await require("./growth").config() });
   } else return res.status(404).json({ error: "no such table" });
   await store.setSetting(name, v);
   res.json({ ok: true, value: await service.table(name) });
