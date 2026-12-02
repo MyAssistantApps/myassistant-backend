@@ -663,6 +663,8 @@ async function sweep() {
     // position, so a sweep inserted mid-list would shift every count.
     sweepAppointmentReminders(),
     sweepHearingReminders(),
+    // Monday morning: what the assistant did for a practice last week.
+    require("./weeklyReport").sweep(),
   ]);
   // One name per sweep, in order — it used to unpack six results into four
   // names, so "briefs" logged the recall count and "fares" the meetings.
