@@ -406,8 +406,8 @@ async function markLanguageAsked(userId, whenMs) {
 }
 
 /**
- * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01; Aira since 2026-12-02,
- * owner: "change name of Maya to something new", was Maya). A
+ * THE ASSISTANT'S NAME WHEN THEY NEVER GAVE IT ONE (2026-11-01; the name
+ * itself chosen by the owner, 2026-12-02): Aira. A
  * reviewed conversation had her answer "My name is Assistant" three times
  * for someone who had not named her; the old placeholder "Assistant" still
  * stored for some users counts as no name.
