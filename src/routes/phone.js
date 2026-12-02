@@ -243,6 +243,24 @@ router.post("/dev-verify", async (req, res) => {
   res.json({ ok: true, phone, user: db.publicUser(user) });
 });
 
+/**
+ * TESTING: finish registration WITHOUT a number (owner, 2026-12-02: "only
+ * during the registration we need phone number verification"). Marks the
+ * step as done on the account, so signing in again does not ask again. No
+ * number is claimed, so nothing that needs a verified number opens up.
+ * Same single gate as the typed claim: off when ALLOW_DEV_PHONE_VERIFY is.
+ */
+router.post("/skip", async (req, res) => {
+  const uid = Number(req.user?.sub);
+  if (!Number.isFinite(uid)) return res.status(401).json({ error: "unauthorized" });
+  if (await accountGone(uid)) return res.status(401).json({ error: ACCOUNT_GONE });
+  if (!devVerifyAllowedFor(await db.findById(uid))) {
+    return res.status(403).json({ error: "not available" });
+  }
+  await db.run("UPDATE users SET phone_skipped_at = $1 WHERE id = $2 AND phone_skipped_at IS NULL", [Date.now(), uid]);
+  res.json({ ok: true, user: db.publicUser(await db.findById(uid)) });
+});
+
 module.exports = router;
 module.exports.ACCOUNT_GONE = ACCOUNT_GONE;
 module.exports.devVerifyAllowedFor = devVerifyAllowedFor; // tests
