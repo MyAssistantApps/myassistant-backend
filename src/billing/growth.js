@@ -116,9 +116,9 @@ async function redeem(userId, code) {
   const c = await config();
   const uid = Number(userId);
   const typed = String(code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (typed.length < 5 || typed.length > 12) throw new GrowthError("code", "That invite code is not valid.", 400);
+  if (typed.length < 5 || typed.length > 12) throw new GrowthError("code", "That invite code is not valid.");
   const owner = await one("SELECT user_id FROM referral_codes WHERE code = $1", [typed]);
-  if (!owner) throw new GrowthError("code", "That invite code is not valid.", 400);
+  if (!owner) throw new GrowthError("code", "That invite code is not valid.");
   const referrer = Number(owner.user_id);
   if (referrer === uid) throw new GrowthError("own", "You cannot use your own invite code.");
   const u = await userRow(uid);
@@ -132,7 +132,7 @@ async function redeem(userId, code) {
   }
   // Two people cannot invite each other for credits.
   if (await one("SELECT 1 FROM referrals WHERE referred_id = $1 AND referrer_id = $2", [referrer, uid])) {
-    throw new GrowthError("code", "That invite code is not valid.", 400);
+    throw new GrowthError("code", "That invite code is not valid.");
   }
   const made = await one(
     `INSERT INTO referrals (referred_id, referrer_id, at) VALUES ($1,$2,$3)
@@ -182,6 +182,8 @@ async function status(userId, { wallet, total } = {}) {
     low: total != null && total < c.lowAt,
     invite: {
       code,
+      // Where a friend gets the app (APP_INVITE_URL); empty = the code alone is shared.
+      link: /^https:\/\//.test(String(process.env.APP_INVITE_URL || "")) ? String(process.env.APP_INVITE_URL) : "",
       friendCredits: c.friend,
       yourCredits: c.referrer,
       joined,
