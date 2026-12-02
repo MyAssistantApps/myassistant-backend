@@ -240,6 +240,8 @@ async function test(name, fn) {
     assert.strictEqual(ctx.DEFAULT_ASSISTANT_NAME, "Aira");
     assert.strictEqual(ctx.nameOrDefault("assistant"), "Aira");
     assert.strictEqual(ctx.nameOrDefault("Zara"), "Zara");
+    // The former default, saved by setup's first suggestion, is Aira too.
+    assert.strictEqual(ctx.nameOrDefault(" Ma" + "ya "), "Aira");
   });
   await test("the agents get a map of the app", () => {
     const g = require("../src/agents/appGuide").appGuide("Aira");
