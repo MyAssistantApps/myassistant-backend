@@ -515,6 +515,8 @@ app.use("/stocks", appAuth, require("./routes/stocks"));
 app.use("/admin-panel", require("./routes/admin_web"));
 // Public legal pages — the Play Store listing links to /legal/privacy.
 app.use("/legal", require("./routes/legal"));
+// Public website: /, /about, /contact and their assets (src/site).
+app.use(require("./site/routes").router);
 
 // PUBLIC LISTINGS (2026-11-14) — doctors, advocates and businesses publish
 // a page others find nearby in the app and on Google: /p/<slug>, plus
