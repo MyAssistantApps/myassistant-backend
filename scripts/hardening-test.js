@@ -405,11 +405,41 @@ function spendDb({ global = 0, user = 0, sessions = 0, globalSessions = 0, fail 
     const before = [process.env.OPENAI_IMAGE_MODEL, process.env.OPENAI_IMAGE_EDIT_MODEL];
     delete process.env.OPENAI_IMAGE_MODEL; delete process.env.OPENAI_IMAGE_EDIT_MODEL;
     try {
-      assert.strictEqual(openai.models.image(), "gpt-image-1.5");
-      assert.strictEqual(openai.models.imageEdit(), "gpt-image-1.5");
+      assert.strictEqual(openai.models.image(), "gpt-image-2");
+      assert.strictEqual(openai.models.imageEdit(), "gpt-image-2");
     } finally {
       if (before[0] !== undefined) process.env.OPENAI_IMAGE_MODEL = before[0];
       if (before[1] !== undefined) process.env.OPENAI_IMAGE_EDIT_MODEL = before[1];
+    }
+  });
+
+  await atest("a configured picture model that no longer exists falls back by itself", async () => {
+    const openai = require("../src/services/ai/openai");
+    budget._reset();
+    const restoreDb = stubDb({ ...spendDb({}), run: async () => {} });
+    const saved = { fetch: global.fetch, model: process.env.OPENAI_IMAGE_MODEL, key: process.env.OPENAI_API_KEY };
+    process.env.OPENAI_IMAGE_MODEL = "gpt-image-retired";
+    process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || "sk-test";
+    const asked = [];
+    global.fetch = async (url, init) => {
+      if (!String(url).includes("/images/generations")) return saved.fetch(url, init);
+      const model = JSON.parse(init.body).model;
+      asked.push(model);
+      if (model === "gpt-image-retired") {
+        return new Response(JSON.stringify({ error: { message: "The model 'gpt-image-retired' does not exist.", code: "invalid_value" } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("png").toString("base64") }] }), { status: 200 });
+    };
+    try {
+      const img = await openai.imageGenerate("a circle");
+      assert.strictEqual(img.buffer.toString(), "png");
+      assert.deepStrictEqual(asked, ["gpt-image-retired", "gpt-image-2"]);
+      assert.strictEqual(openai.models.image(), "gpt-image-2", "remembered for later pictures");
+    } finally {
+      global.fetch = saved.fetch;
+      restoreDb();
+      if (saved.model === undefined) delete process.env.OPENAI_IMAGE_MODEL; else process.env.OPENAI_IMAGE_MODEL = saved.model;
+      if (saved.key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved.key;
     }
   });
 

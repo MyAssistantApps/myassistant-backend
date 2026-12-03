@@ -13,7 +13,7 @@
  *   OPENAI_SMART_MODEL      gpt-4.1          documents, when asked for
  *   OPENAI_STT_MODEL        gpt-4o-transcribe
  *   OPENAI_TTS_MODEL        gpt-4o-mini-tts  (voice OPENAI_TTS_VOICE, default shimmer)
- *   OPENAI_IMAGE_MODEL      gpt-image-1.5    make AND edit pictures
+ *   OPENAI_IMAGE_MODEL      gpt-image-2      make AND edit pictures
  *   OPENAI_REALTIME_MODEL   gpt-realtime-2.1 the phone's fast voice (reasoning OPENAI_RT_REASONING, low)
  *   OPENAI_EMBED_MODEL      text-embedding-3-small (memory/embeddings.js)
  *
@@ -36,6 +36,31 @@ function env(name, fallback) {
   return v && /^[a-z0-9.:_-]+$/i.test(v) ? v : fallback;
 }
 const REASONS_BY_DEFAULT = /^gpt-(5|6|7)/i;
+// THE IMAGE MODEL THAT EXISTS. OpenAI retires picture models (gpt-image-1,
+// then gpt-image-1.5 on this account), and the server's .env still names
+// the old one. When OpenAI answers that a configured model does not exist,
+// pictures move to IMAGE_FALLBACK for the life of the process, with one log
+// line, instead of failing every time.
+const IMAGE_FALLBACK = "gpt-image-2";
+const goneImageModels = new Set();
+function imageModelNow(configured) {
+  return goneImageModels.has(configured) ? IMAGE_FALLBACK : configured;
+}
+function imageModelGone(e) {
+  return e && e.status === 400 && /does not exist|model_not_found/i.test(`${e.message} ${e.body}`);
+}
+async function withImageModel(pick, run) {
+  const model = pick();
+  try {
+    return await run(model);
+  } catch (e) {
+    if (!imageModelGone(e) || model === IMAGE_FALLBACK) throw e;
+    goneImageModels.add(model);
+    console.warn(`openai image: ${model} no longer exists; using ${IMAGE_FALLBACK}`);
+    return run(IMAGE_FALLBACK);
+  }
+}
+
 const models = {
   // gpt-5.4-nano for the brain since 2026-10-06 (the owner: "switch chat to
   // a cheaper model"): $0.20 / $1.25 per 1M tokens against gpt-4.1's
@@ -55,9 +80,11 @@ const models = {
   // model 'gpt-image-1' does not exist", so every picture fell through to
   // the keyless provider, which now answers 402 — no picture was made at
   // all, on live and on dev (39 failures in one morning's log).
-  image: () => env("OPENAI_IMAGE_MODEL", "gpt-image-1.5"),
-  // Edits on a model measured for it (2026-10-02: gpt-image-1.5, ~25 s).
-  imageEdit: () => env("OPENAI_IMAGE_EDIT_MODEL", env("OPENAI_IMAGE_MODEL", "gpt-image-1.5")),
+  // gpt-image-2 (2026-12-03): the account no longer has gpt-image-1.5 either
+  // ("does not exist", every quote card and poster failed on live). A
+  // configured model that is gone falls back to IMAGE_FALLBACK by itself.
+  image: () => imageModelNow(env("OPENAI_IMAGE_MODEL", IMAGE_FALLBACK)),
+  imageEdit: () => imageModelNow(env("OPENAI_IMAGE_EDIT_MODEL", env("OPENAI_IMAGE_MODEL", IMAGE_FALLBACK))),
   // gpt-realtime-2.1, never -mini (2026-10-06, production): -mini refuses
   // parallel_tool_calls with tools, so every Realtime session failed (502).
   realtime: () => env("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
@@ -519,30 +546,39 @@ function imageSize(width, height) {
 
 /** A picture from words. Returns { buffer, mime: "image/png" }. */
 async function imageGenerate(prompt, { width, height, quality = env("OPENAI_IMAGE_QUALITY", "high"), timeoutMs = 90_000 } = {}) {
-  const j = await call("/images/generations", {
-    body: { model: models.image(), prompt: String(prompt).slice(0, 4000), n: 1, size: imageSize(width, height), quality, output_format: "png" },
+  const j = await withImageModel(models.image, (model) => call("/images/generations", {
+    body: { model, prompt: String(prompt).slice(0, 4000), n: 1, size: imageSize(width, height), quality, output_format: "png" },
     timeoutMs,
-  });
+  }));
   return fromImageResponse(j);
 }
 
 /** A picture changed as instructed, keeping what the instruction keeps. images: [{buffer, mime}] */
 async function imageEdit(prompt, images, { width, height, quality = env("OPENAI_IMAGE_QUALITY", "high"), inputFidelity = "", timeoutMs = 120_000 } = {}) {
+  const j = await withImageModel(models.imageEdit, (model) => call("/images/edits", {
+    form: editForm(model, prompt, images, { width, height, quality, inputFidelity }), timeoutMs,
+  }));
+  return fromImageResponse(j);
+}
+
+function editForm(model, prompt, images, { width, height, quality, inputFidelity }) {
   const form = new FormData();
-  form.append("model", models.imageEdit());
+  form.append("model", model);
   form.append("prompt", String(prompt).slice(0, 4000));
   form.append("n", "1");
   form.append("size", imageSize(width, height));
   form.append("quality", quality);
   // "high" keeps faces and fine detail of the FIRST image much closer to
-  // the original (gpt-image-1 only; costs extra input tokens).
-  if (inputFidelity === "high" || inputFidelity === "low") form.append("input_fidelity", inputFidelity);
+  // the original. Only the gpt-image-1 family takes it: gpt-image-2 refuses
+  // the whole request with 400 (measured 2026-12-03).
+  if ((inputFidelity === "high" || inputFidelity === "low") && /^gpt-image-1/.test(model)) {
+    form.append("input_fidelity", inputFidelity);
+  }
   (images || []).slice(0, 4).forEach((im, i) => {
     const mime = /png/i.test(im.mime || "") ? "image/png" : /webp/i.test(im.mime || "") ? "image/webp" : "image/jpeg";
     form.append("image[]", new Blob([im.buffer], { type: mime }), `image-${i}.${mime.split("/")[1]}`);
   });
-  const j = await call("/images/edits", { form, timeoutMs });
-  return fromImageResponse(j);
+  return form;
 }
 
 function fromImageResponse(j) {

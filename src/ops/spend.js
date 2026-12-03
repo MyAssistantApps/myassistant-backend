@@ -47,6 +47,7 @@ const TOKEN_PRICES = {
   "gpt-4o": [2.50, 1.25, 10.00],
   "gpt-image-1-mini": [2.00, 0.20, 8.00],
   "gpt-image-1": [5.00, 1.25, 40.00],
+  "gpt-image-2": [5.00, 1.25, 40.00], // assumed equal to gpt-image-1 until measured
   "text-embedding-3-small": [0.02, 0.02, 0],
   "text-embedding-3-large": [0.13, 0.13, 0],
   "gpt-realtime": [4.00, 0.40, 16.00],
