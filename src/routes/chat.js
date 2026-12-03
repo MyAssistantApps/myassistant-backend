@@ -136,7 +136,7 @@ router.get("/thread/:phone", async (req, res) => {
          FROM agent_messages m
          LEFT JOIN documents d ON d.id = m.from_document_id AND d.user_id = $1
         WHERE m.from_user_id = $1 AND m.to_phone_number = $2
-        ORDER BY m.id ASC LIMIT 500`,
+        ORDER BY m.id DESC LIMIT 500`,
       [uid, them]
     ),
     mine
@@ -148,7 +148,7 @@ router.get("/thread/:phone", async (req, res) => {
              JOIN users u ON u.id = m.from_user_id
              LEFT JOIN documents d ON d.id = m.document_id AND d.user_id = $3
             WHERE m.to_phone_number = $1 AND u.phone_number = $2
-            ORDER BY m.id ASC LIMIT 500`,
+            ORDER BY m.id DESC LIMIT 500`,
           [mine, them, uid]
         )
       : [],

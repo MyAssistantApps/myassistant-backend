@@ -98,7 +98,10 @@ function append(userId, role, text, meta = {}) {
     );
   }).catch((e) => console.warn("recent append failed:", e.message));
   writeChains.set(uid, next);
-  if (writeChains.size > 500) writeChains.clear(); // bounded; chains are short
+  // Forget the chain once it has settled, if it is still the newest one, so
+  // the map stays small without dropping writes still in flight (clearing
+  // it all at once let settled() stop waiting under load).
+  next.finally(() => { if (writeChains.get(uid) === next) writeChains.delete(uid); });
 }
 
 /**

@@ -46,7 +46,7 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     assert.deepStrictEqual([p.free.freeDaily, p.free.liveVoice], [50, false]);
     assert.ok(50 * 30 * 2.85 < 4500, "a free account costs under Rs 45 a month");
     assert.deepStrictEqual(service.DEFAULTS.packs.map((x) => [x.credits, x.pricePaise]),
-      [[1000, 9900], [5000, 49900], [10000, 99900]]);
+      [[1000, 9900], [5000, 44900], [10000, 79900]]);
     // Every plan and pack keeps a margin at 2.85 paise of cost a credit, after GST and a 15% store fee.
     for (const x of [...service.DEFAULTS.plans.filter((y) => y.pricePaise), ...service.DEFAULTS.packs]) {
       const net = (x.pricePaise / 1.18) * 0.85;
@@ -165,8 +165,8 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     const before = (await service.balance(asha)).pack;
     const o = await service.buy(asha, "pack_5000", { fetchImpl: fakeGateway(calls) });
     assert.match(o.url, /^https:\/\/rzp\.io\//);
-    assert.strictEqual(o.amountPaise, 49900);
-    assert.strictEqual(calls[0].body.amount, 49900);
+    assert.strictEqual(o.amountPaise, 44900);
+    assert.strictEqual(calls[0].body.amount, 44900);
     assert.strictEqual(calls[0].body.notes.purpose, "wallet");
     assert.strictEqual(calls[0].body.accept_partial, false);
     const link = calls[0].id;

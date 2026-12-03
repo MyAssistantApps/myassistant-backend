@@ -28,8 +28,8 @@ const { query, one, run } = require("../db");
 const TTL_MS = 10 * 60 * 1000;
 const MAX_TRIES = 5;
 const LIMITS = {
-  perUserHour: 3,
-  perUserDay: 6,
+  perUserHour: 2,
+  perUserDay: 4,
   perPhoneDay: 3,
   globalDay: Number(process.env.CALL_CODE_DAILY_LIMIT || 300),
 };

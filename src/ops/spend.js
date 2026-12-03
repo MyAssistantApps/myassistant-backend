@@ -202,7 +202,11 @@ function openai(path, body, data, { userId } = {}) {
       units = Array.isArray(data && data.data) ? data.data.length : 1;
     } else if (feature === "voice_session") {
       units = 1;
-      cost = 0; // the conversation itself is billed to the phone's session
+      // Billed to OUR key while the phone talks to OpenAI directly; the
+      // minutes are not reported back, so a session is metered at an
+      // estimate (a few minutes of gpt-realtime audio) for the caps.
+      cost = Number(process.env.REALTIME_SESSION_USD) >= 0 && process.env.REALTIME_SESSION_USD !== undefined
+        ? Number(process.env.REALTIME_SESSION_USD) : 0.1;
     }
     if (!usage && !units && feature !== "voice_session") return;
     record({ userId, feature, model, tokens, units, cost });

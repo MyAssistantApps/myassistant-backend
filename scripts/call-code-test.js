@@ -87,6 +87,8 @@ const lastCode = () => calls[calls.length - 1].code;
   });
 
   await test("only the newest code counts", async () => {
+    // A fresh hour for A: the earlier tests used its hourly allowance.
+    await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [A]);
     await cc.start(A, PHONE);
     const old = lastCode();
     await cc.start(A, PHONE);

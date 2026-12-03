@@ -14,9 +14,11 @@
  */
 const router = require("express").Router();
 
-const EFFECTIVE = "14 November 2026";
+const EFFECTIVE = "3 December 2026";
 const CONTACT = "myassistant658@gmail.com";
 const ENTITY = "MyAssistant";
+// The company that provides MyAssistant (the data fiduciary under the DPDP Act).
+const COMPANY = "Allaccess";
 
 function shell(title, body) {
   return `<!DOCTYPE html>
@@ -54,19 +56,22 @@ function shell(title, body) {
   <nav class="tabs"><a href="/legal/privacy">Privacy Policy</a><a href="/legal/terms">Terms &amp; Conditions</a><a href="/legal/delete-account">Delete Your Account</a></nav>
 </header>
 ${body}
-<footer>© ${new Date().getFullYear()} ${ENTITY}. Questions or requests: <a href="mailto:${CONTACT}">${CONTACT}</a>.</footer>
+<footer>© ${new Date().getFullYear()} ${COMPANY}. ${ENTITY} is a product of ${COMPANY}. Questions or requests: <a href="mailto:${CONTACT}">${CONTACT}</a>.</footer>
 </div></body></html>`;
 }
 
 const PRIVACY = `
-<p>${ENTITY} ("we") is a personal AI voice assistant. This policy explains exactly what data the app collects, why, where it goes, and the controls you have. We built the product so that <strong>everything we hold about you is visible to you and deletable by you, in the app, without asking us</strong>.</p>
+<p>${ENTITY} is a personal AI voice assistant provided by ${COMPANY} ("we", "us"), the data fiduciary for the personal data described here. This policy explains exactly what data the app collects, why, where it goes, and the controls you have. We built the product so that <strong>everything we hold about you is visible to you and deletable by you, in the app, without asking us</strong>.</p>
 
 <h2>1. What we collect, and why</h2>
 <table>
 <tr><th>Data</th><th>Why we collect it</th></tr>
 <tr><td>Account details — name, email, sign-in provider, verified phone number</td><td>To create your account, secure it, and let other MyAssistant users' assistants deliver messages to you by your number.</td></tr>
-<tr><td>Voice and conversations</td><td>To understand and answer you. Your words are kept for a short time so the assistant can follow the conversation. Only if you turn on "Help improve the assistant", we also keep recordings of your voice chats for up to 14 days and the text of your conversations, so our team can find and fix mistakes.</td></tr>
-<tr><td>Contacts you interact with</td><td>Contact search runs on your phone. A contact's name/number reaches our servers only when needed to complete an action you asked for (a call, a message, adding someone to your circle).</td></tr>
+<tr><td>Voice and conversations</td><td>To understand and answer you. Your words are kept so the assistant can follow the conversation (about a week, unless you turn on "Help improve the assistant"). Only if you turn that on, we also keep recordings of your voice chats for up to 14 days and the text of your conversations, so our team can find and fix mistakes.</td></tr>
+<tr><td>Your contacts (names and phone numbers)</td><td>Only if you agree on the in-app notice shown before Android asks for the Contacts permission: the names and phone numbers in your address book are uploaded to our servers and refreshed about twice a day, so your assistant can call and message people by name and deliver messages from other MyAssistant users. If you decline, contact search runs on your phone only and nothing is uploaded. You can withdraw at any time by revoking the permission; deleting your account deletes the uploaded contacts.</td></tr>
+<tr><td>Phone calls the assistant makes for you</td><td>When you ask the assistant to phone a person or business for you, the number, the name and your instructions go to our telephony provider. The call is recorded and transcribed so the assistant can tell you how it went; we keep the transcript and a link to the recording with the task.</td></tr>
+<tr><td>Your own call recordings (optional)</td><td>Only if you turn on call notes: recordings your phone's dialer saves are uploaded, transcribed and summarised for you. They can include the other person's voice, so use this only where you are allowed to record. The audio is deleted after transcription; the notes stay until you delete them.</td></tr>
+<tr><td>Email and calendar (optional)</td><td>Only if you connect your Google account or an email account: to read the emails and calendar events you ask about, and to draft or send emails you ask for. Access is stored on our servers, email passwords are stored encrypted, and access is revoked when you disconnect the account or delete your MyAssistant account.</td></tr>
 <tr><td>Location (approximate, optional)</td><td>Weather, nearby places, cab pickups. Collected only after you grant the Android permission; deny it and these features simply ask you for a city.</td></tr>
 <tr><td>Documents and photos you save</td><td>Only files you explicitly ask the assistant to save ("scan this", "remember this receipt") are stored, so you can recall and share them later.</td></tr>
 <tr><td>App-usage / screen-time statistics (optional)</td><td>Only if you enable Android's Usage Access for MyAssistant, so you can ask about and reduce your screen time.</td></tr>
@@ -79,7 +84,7 @@ const PRIVACY = `
 <ul>
 <li>We do not sell or rent your personal data to anyone.</li>
 <li>We do not show advertising and do not share data with advertisers or data brokers.</li>
-<li>We do not read your contacts, messages, files or location in the background — data flows only when a feature you invoked needs it.</li>
+<li>We do not read your messages, files or location in the background. Data flows only when a feature you invoked needs it, apart from the contact upload you agreed to (section 1).</li>
 <li>We do not use your conversations, recordings, documents or connected apps to train AI models. Our team reviews conversations and recordings only if you turn on "Help improve the assistant".</li>
 </ul>
 
@@ -93,17 +98,22 @@ const PRIVACY = `
 <p>MyAssistant uses a small number of service providers to function. They receive only what the feature requires, and only to provide the service to you:</p>
 <table>
 <tr><th>Provider</th><th>Used for</th></tr>
-<tr><td>OpenAI (AI models)</td><td>Understanding and answering your requests, by text and by voice. Voice/text sent for AI processing is handled under OpenAI's API data-use terms, which do not use API data to train their models.</td></tr>
-<tr><td>Google (Firebase Authentication, Cloud Messaging)</td><td>Sign-in and push notifications.</td></tr>
-<tr><td>Telephony provider (Bolna AI)</td><td>Placing assistant-relayed phone calls you request.</td></tr>
-<tr><td>Market/news/image services (Yahoo Finance, Google News, image-generation providers)</td><td>Live market data, headlines, and images you ask the assistant to create. Only your query content is sent — never your identity.</td></tr>
+<tr><td>OpenAI (AI models)</td><td>Understanding and answering your requests by text and voice, transcription, and editing photos you ask to edit. Handled under OpenAI's API data-use terms, which do not use API data to train their models.</td></tr>
+<tr><td>Google (Firebase Authentication, Cloud Messaging, Crashlytics, Analytics, Performance)</td><td>Sign-in, push notifications, crash reports and usage statistics linked to your account id, so we can fix problems. No advertising identifier is used.</td></tr>
+<tr><td>Google APIs (Gmail, Calendar), only if you connect them</td><td>Reading, drafting and sending email and managing calendar events you ask for. Our use of information received from Google APIs adheres to the Google API Services User Data Policy, including the Limited Use requirements.</td></tr>
+<tr><td>Bolna AI (telephony)</td><td>Placing phone calls you ask for and verification calls. Bolna records and transcribes those calls and keeps the recording under its own retention terms.</td></tr>
+<tr><td>Image services (fal.ai, Cloudflare Workers AI)</td><td>Creating images, and editing photos you choose to edit. Photos you edit can show people, including you.</td></tr>
+<tr><td>Maps, weather and search (OpenStreetMap Nominatim, Google Maps geocoding, Open-Meteo, Brave Search, SerpAPI)</td><td>Your approximate location or the place you name, and your search query, to find places, weather, news and answers. Your name and account are not sent.</td></tr>
+<tr><td>Market and news data (Yahoo Finance, Google News)</td><td>Market prices and headlines. Only the query is sent.</td></tr>
+<tr><td>Razorpay (payments)</td><td>Processing payments you make, if paid features are offered outside Google Play.</td></tr>
+<tr><td>Shopping partners and affiliate networks (Amazon Associates, Cuelinks and the stores they serve)</td><td>When you open a store link from the app, the store and the network see that the visit came from MyAssistant and may pay us a commission on purchases. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
 </table>
 
 <h2>4. Storage and security</h2>
 <p>Your data is stored on our servers in an access-controlled database, with transport encryption (HTTPS/TLS) for everything in transit, per-user isolation for all records, and authentication on every API. Backups run nightly and are covered by the same deletion guarantees.</p>
 
 <h2>5. Retention</h2>
-<p>We keep your data for as long as your account exists, because the product's purpose is to remember for you. Assistant memory is capped and self-prunes. Delete an item (a document, a memory, a finance entry) and it is removed immediately; delete your account and everything goes with it.</p>
+<p>We keep your data for as long as your account exists, because the product's purpose is to remember for you. Assistant memory is capped and self-prunes. With "Help improve the assistant" off, conversations are kept for about a week; with it on, up to the last 400 turns, and voice recordings for 14 days. Delete an item (a document, a memory, a finance entry) and it is removed immediately; delete your account and everything goes with it. Database backups are kept for about two weeks and then overwritten. Call recordings held by our telephony provider follow its own retention terms.</p>
 
 <h2>6. Your rights and controls</h2>
 <ul>
@@ -112,24 +122,24 @@ const PRIVACY = `
 <li><strong>Correct / forget</strong> — tell your assistant "forget that" or edit items directly; memories, reminders, documents and finance items are all user-editable.</li>
 <li><strong>Permissions</strong> — microphone, contacts, location and usage access are all individually revocable in Android settings; the app degrades gracefully without them.</li>
 </ul>
-<p>You can also exercise any of these rights, or raise a grievance under India's Digital Personal Data Protection Act, 2023, by writing to <a href="mailto:${CONTACT}">${CONTACT}</a>. We respond within 30 days.</p>
+<p>You can also exercise any of these rights, nominate another person to exercise them for you, or withdraw any consent, by writing to our Grievance Officer at <a href="mailto:${CONTACT}">${CONTACT}</a> (Grievance Officer, ${COMPANY}). We acknowledge grievances within 48 hours and resolve them within 30 days. If you are not satisfied with our response, you may complain to the Data Protection Board of India under the Digital Personal Data Protection Act, 2023.</p>
 
 <h2>7. Children</h2>
-<p>MyAssistant is not directed at children under 13, and we do not knowingly collect their data. If you believe a child is using the app, contact us and we will delete the account.</p>
+<p>MyAssistant is meant for people aged 18 and over. We do not knowingly process the personal data of anyone under 18. If you believe a person under 18 is using the app, contact us and we will delete the account.</p>
 
 <h2>8. Changes</h2>
 <p>If this policy changes materially, we will notify you in the app before the change takes effect. The "Effective" date above always reflects the current version.</p>
 `;
 
 const TERMS = `
-<p>These Terms govern your use of the ${ENTITY} application and services. By creating an account or using the app you agree to them.</p>
+<p>These Terms govern your use of the ${ENTITY} application and services, provided by ${COMPANY}. By creating an account or using the app you agree to them.</p>
 
 <h2>1. The service</h2>
 <p>MyAssistant is a personal AI assistant: it answers by voice, places calls and delivers messages on your instruction, saves documents and reminders, tracks screen time you opt into, generates images and written drafts, shows market information, and helps you plan your finances. Features may change, improve or be withdrawn as the product evolves.</p>
 
 <h2>2. Your account</h2>
 <ul>
-<li>You must be at least 13 years old (and at least 18 to use finance-planning features).</li>
+<li>You must be at least 18 years old.</li>
 <li>You are responsible for your device and for keeping your sign-in secure.</li>
 <li>One verified phone number belongs to one account; verifying a number you do not own is prohibited.</li>
 </ul>
@@ -154,8 +164,8 @@ const TERMS = `
 <h2>6. Your content</h2>
 <p>Documents, notes, finance entries and other content you save remain yours. You grant us only the licence needed to store and process them to provide the service to you. Images and drafts the assistant generates for you are yours to use; you are responsible for how you use them.</p>
 
-<h2>7. Fees</h2>
-<p>Core features may be free during the launch period. If paid plans are introduced, pricing and billing terms will be shown in the app before you are charged.</p>
+<h2>7. Fees and shopping links</h2>
+<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links in the app may earn us a commission from the store at no extra cost to you. As an Amazon Associate, we earn from qualifying purchases.</p>
 
 <h2>8. Liability</h2>
 <p>The service is provided "as is". To the maximum extent permitted by law, ${ENTITY} is not liable for indirect or consequential losses, or for outcomes of acting on AI-generated output contrary to Section 3. Our total liability for any claim is limited to the amount you paid us in the 12 months before the claim (or ₹1,000 if you paid nothing). Nothing in these terms limits liability that cannot be limited under law.</p>
@@ -208,7 +218,7 @@ const DELETE_ACCOUNT = `
 <ul>
 <li>Your account details: name, email address, verified phone number and sign-in records.</li>
 <li>Your conversations, the assistant's memory of you, reminders and messages.</li>
-<li>Documents, photos and files you saved, and any voice recordings.</li>
+<li>Documents, photos and files you saved, and the voice recordings we hold.</li>
 <li>Contacts you synchronised, finance entries, and professional records such as clients, appointments and invoices.</li>
 <li>Connections to other services (for example Google or linked accounts) and their access tokens.</li>
 <li>Any public page you published.</li>
@@ -218,7 +228,8 @@ const DELETE_ACCOUNT = `
 <ul>
 <li>Backups of the database are kept for a limited time and then overwritten. A deleted account can remain inside a backup until that backup is overwritten; backups are used only to restore the service after a failure.</li>
 <li>Payment and order records are financial records and are kept for accounting, for as long as the law requires.</li>
-<li>Messages you sent to other people remain in their accounts.</li>
+<li>Call recordings kept by our telephony provider for calls the assistant placed, under its own retention terms.</li>
+<li>Your direct messages are deleted from both sides of the conversation. In group chats, your messages are replaced with an empty placeholder so the conversation still makes sense to the others.</li>
 </ul>
 
 <h2>5. Deleting some data without deleting the account</h2>

@@ -92,12 +92,12 @@ async function onMessageDelivered({ toUserId, fromUserId, fromName, text }) {
       `Message from ${askerFirst}: "${String(text).slice(0, 500)}"\n\n` +
       `${ownerFirst}'s scheduled items (next 3 weeks):\n${busy}`;
 
-    console.log(`inbound: evaluating message from ${askerFirst} (${fid}) to ${ownerFirst} (${uid})`);
+    console.log(`inbound: evaluating message from user ${fid} to user ${uid}`);
     const out = await generateReply([{ role: "user", content: user }], { system });
     const raw = String(out?.reply || "").replace(/```json|```/g, "").trim();
     const m = raw.match(/\{[\s\S]*\}/);
     if (!m) {
-      console.warn(`inbound: model returned no JSON: ${raw.slice(0, 160)}`);
+      console.warn(`inbound: model returned no JSON (${raw.length} chars)`);
       return;
     }
     let parsed;
@@ -117,7 +117,7 @@ async function onMessageDelivered({ toUserId, fromUserId, fromName, text }) {
        VALUES ($1, $2, $3, $4, 1)`,
       [uid, asker.phone_number, reply, Date.now()]
     );
-    console.log(`inbound: auto-replied for user ${uid} to ${askerFirst} (user ${fid})`);
+    console.log(`inbound: auto-replied for user ${uid} to user ${fid}`);
     const muted = await require("../routes/chat")
       .mutedBy(fid, uid)
       .catch(() => false);

@@ -50,8 +50,8 @@ const DEFAULTS = {
   ],
   packs: [
     { id: "pack_1000", credits: 1000, pricePaise: 9900 },
-    { id: "pack_5000", credits: 5000, pricePaise: 49900 },
-    { id: "pack_10000", credits: 10000, pricePaise: 99900 },
+    { id: "pack_5000", credits: 5000, pricePaise: 44900 },
+    { id: "pack_10000", credits: 10000, pricePaise: 79900 },
   ],
 };
 
@@ -173,8 +173,10 @@ async function summary(userId) {
   const [prices, plans, packs, rows] = await Promise.all([table("prices"), table("plans"), table("packs"), store.ledger(userId, 30)]);
   const extra = await growth.status(userId, { wallet: b.w, total: b.total, streak })
     .catch((e) => { console.warn("wallet: growth status failed:", e.message); return {}; });
-  // Rupees a credit is worth at the smallest pack's price, for "worth Rs 50".
-  const cheapest = packs.length ? Math.min(...packs.map((x) => x.pricePaise / Math.max(1, x.credits))) : 0;
+  // Rupees a credit is worth at the smallest pack's price, for "worth Rs 50"
+  // (bigger packs are discounted, so their rate would undersell a gift).
+  const smallest = packs.length ? packs.reduce((a, x) => (x.credits < a.credits ? x : a)) : null;
+  const cheapest = smallest ? smallest.pricePaise / Math.max(1, smallest.credits) : 0;
   return {
     ...extra,
     welcomed: Boolean(welcomed),

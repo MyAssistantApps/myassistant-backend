@@ -98,7 +98,14 @@ router.get("/methods", (_req, res) =>
  * Bolna caller rings it and reads a 6-digit code (services/callCode.js has
  * the security notes — the code never reaches the requesting account).
  */
-router.post("/call-code", async (req, res) => {
+// Per address as well as per account (security audit 2026-12-03): fake
+// accounts from one machine could otherwise use up the day's verification
+// calls and ring strangers. 15 a day leaves room for a shared carrier IP.
+const callCodeByIp = require("express-rate-limit")({
+  windowMs: 24 * 3600 * 1000, max: 15, standardHeaders: false, legacyHeaders: false,
+  message: { error: "Too many verification calls from this network today. Please try again tomorrow." },
+});
+router.post("/call-code", callCodeByIp, async (req, res) => {
   const uid = Number(req.user?.sub);
   if (!Number.isFinite(uid)) return res.status(401).json({ error: "unauthorized" });
   if (await accountGone(uid)) return res.status(401).json({ error: ACCOUNT_GONE });
@@ -238,7 +245,7 @@ router.post("/dev-verify", async (req, res) => {
 
   if (!(await assignNumber(uid, phone, res))) return;
 
-  console.warn(`phone: DEV verify (typed) — user ${uid} claimed ${phone}`);
+  console.warn(`phone: DEV verify (typed) — user ${uid} claimed …${String(phone).slice(-4)}`);
   const user = await db.findById(uid);
   res.json({ ok: true, phone, user: db.publicUser(user) });
 });
