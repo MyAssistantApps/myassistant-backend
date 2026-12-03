@@ -33,6 +33,8 @@ registerBuiltins();
 // path and not the other, which is the exact bug the comment in server.js
 // records about registerBuiltins itself.
 require("./taskTools").registerTaskTools();
+// "Call your manager": a better answer in another voice (agents/escalation.js).
+require("./escalation").registerManagerTools(require("../tools/registry"));
 // Tasks inside other apps, step by step on the screen (ai/screenTask.js).
 require("../ai/screenTask").registerScreenTaskTools(require("../tools/registry"));
 

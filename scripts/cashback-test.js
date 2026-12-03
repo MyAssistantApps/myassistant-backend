@@ -58,14 +58,16 @@ async function test(name, fn) {
 
   await test("a network's word for the state of a purchase: whole words, and an unknown word confirms nothing", () => {
     for (const w of ["pending", "new", "tracked", "", "in_process", "Pending Approval"]) assert.strictEqual(service.statusOf(w), "pending", w);
-    for (const w of ["validated", "Approved", "confirmed", "payable", "paid"]) assert.strictEqual(service.statusOf(w), "confirmed", w);
+    for (const w of ["confirmed", "payable", "invoice_raised", "paid"]) assert.strictEqual(service.statusOf(w), "confirmed", w);
+    // The store's "validated" comes before Cuelinks pays us: still pending.
+    for (const w of ["validated", "Approved", "valid", "success"]) assert.strictEqual(service.statusOf(w), "pending", w);
     for (const w of ["rejected", "Cancelled", "declined", "invalid", "returned", "refunded"]) assert.strictEqual(service.statusOf(w), "rejected", w);
     // Pieces of words used to match: each of these read as "confirmed".
     for (const w of ["unpaid", "unapproved", "unsuccessful", "not approved", "approval pending", "invalidated"]) {
       assert.notStrictEqual(service.statusOf(w), "confirmed", w);
     }
     assert.deepStrictEqual(service.readStatus("something-new"), { status: "pending", known: false });
-    assert.deepStrictEqual(service.readStatus("approved"), { status: "confirmed", known: true });
+    assert.deepStrictEqual(service.readStatus("approved"), { status: "pending", known: true });
     process.env.CASHBACK_STATUS_WORDS = JSON.stringify({ confirmed: ["credited"] });
     assert.strictEqual(service.statusOf("Credited"), "confirmed", "a network's own word can be added");
     delete process.env.CASHBACK_STATUS_WORDS;
@@ -73,7 +75,7 @@ async function test(name, fn) {
 
   await test("a report is read under the network's own field names", () => {
     env({});
-    const r = service.readReport("Cuelinks", { subid: "abc", transaction_id: "T1", sale_amount: "999", commission: "49.95", status: "validated", store: "Myntra" });
+    const r = service.readReport("Cuelinks", { subid: "abc", transaction_id: "T1", sale_amount: "999", commission: "49.95", status: "payable", store: "Myntra" });
     assert.deepStrictEqual(
       [r.network, r.clickId, r.networkTxnId, r.salePaise, r.commissionPaise, r.status, r.merchantName],
       ["cuelinks", "abc", "T1", 99900, 4995, "confirmed", "Myntra"]);
@@ -98,6 +100,10 @@ async function test(name, fn) {
     const a = merchants.trackedUrl(merchants.BY_ID.get("amazon"), null, { clickId: "c0ffee" });
     assert.ok(!a.url.includes("c0ffee"));
     assert.strictEqual(a.network, "amazon");
+    // Never Amazon through Cuelinks: its Amazon campaign rejects app traffic.
+    env({ CUELINKS_CID: "777" });
+    const viaNet = merchants.trackedUrl(merchants.BY_ID.get("amazon"), null, { clickId: "c0ffee" });
+    assert.deepStrictEqual([viaNet.tracked, viaNet.network, new URL(viaNet.url).hostname], [false, "", "www.amazon.in"]);
     env({});
     assert.strictEqual(merchants.trackedUrl(myntra).tracked, false, "no account, no earning");
   });
@@ -458,7 +464,7 @@ async function test(name, fn) {
     const txn = await store.txnById(made.json.id);
     assert.deepStrictEqual([txn.userId, txn.merchant, txn.cashbackPaise], [ravi, "myntra", 9000]);
     const ok = await call(`/cashback/sandbox/hook/${"s".repeat(40)}`, { method: "POST",
-      body: { subid: last.click_id, transaction_id: `${tag}-H1`, commission: "90", status: "validated" } });
+      body: { subid: last.click_id, transaction_id: `${tag}-H1`, commission: "90", status: "paid" } });
     assert.deepStrictEqual([ok.status, ok.json.status, ok.json.id], [200, "confirmed", made.json.id]);
     assert.strictEqual((await call(`/cashback/sandbox/hook/${"s".repeat(40)}?commission=5`)).status, 400, "no transaction id");
     assert.strictEqual((await call(`/cashback/nobody/hook/${"s".repeat(40)}?${q}`)).status, 404, "a network we do not use");
