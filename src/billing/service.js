@@ -184,6 +184,8 @@ async function summary(userId) {
     enabled: true,
     enforced: m === "enforce",
     canBuy: canSell(),
+    // The Play build buys through Google Play Billing (billing/play.js).
+    playBilling: require("./play").configured(),
     plan: { id: b.plan.id, name: b.plan.name, liveVoice: Boolean(b.plan.liveVoice), periodEnd: Number(b.w.period_end) },
     credits: { free: b.free, freeDaily: b.plan.freeDaily, monthly: b.monthly, pack: b.pack, total: b.total },
     prices,
@@ -301,5 +303,5 @@ async function grant(userId, { plan, credits, days, note }) {
 
 module.exports = {
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
-  summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES,
+  summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
 };

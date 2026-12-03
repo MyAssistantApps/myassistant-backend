@@ -375,6 +375,74 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     assert.deepStrictEqual(names, ["referral_codes.user_id", "referrals.referred_id", "wallet_streaks.user_id"]);
   });
 
+  console.log("\nwallet — Google Play purchases");
+  {
+    const play = require("../src/billing/play");
+    const { privateKey } = require("crypto").generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const sa = JSON.stringify({ client_email: "play@test.iam", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) });
+    // Google, faked: a token endpoint and one purchase per token.
+    const purchases = new Map();
+    const consumed = [];
+    const google = async (url, init = {}) => {
+      const u = String(url);
+      const json = (status, body) => new Response(JSON.stringify(body), { status });
+      if (u.includes("oauth2.googleapis.com/token")) return json(200, { access_token: "at", expires_in: 3600 });
+      if (u.endsWith(":consume")) { consumed.push(u); return json(200, {}); }
+      const tok = decodeURIComponent(u.split("/tokens/")[1] || "");
+      return purchases.has(tok) ? json(200, purchases.get(tok)) : json(404, {});
+    };
+
+    await test("without a service account, Play purchases are off and the wallet says so", async () => {
+      delete process.env.GOOGLE_PLAY_SERVICE_ACCOUNT;
+      assert.strictEqual(play.configured(), false);
+    });
+
+    process.env.GOOGLE_PLAY_SERVICE_ACCOUNT = Buffer.from(sa).toString("base64");
+    env({ CREDITS: "observe" });
+    const ravi = await mk("play-ravi");
+    const meera = await mk("play-meera");
+
+    await test("a Play purchase is checked with Google, credited once, then consumed", async () => {
+      play._reset();
+      purchases.set("tok-1", { purchaseState: 0, orderId: "GPA.1", obfuscatedExternalAccountId: String(ravi) });
+      const before = (await service.balance(ravi)).total;
+      const r = await play.redeem(ravi, { productId: "pack_5000", purchaseToken: "tok-1" }, { fetchImpl: google });
+      assert.deepStrictEqual([r.credited, r.repeat], [true, false]);
+      assert.strictEqual((await service.balance(ravi)).total - before, 5000);
+      assert.strictEqual(consumed.length, 1);
+      const again = await play.redeem(ravi, { productId: "pack_5000", purchaseToken: "tok-1" }, { fetchImpl: google });
+      assert.deepStrictEqual([again.credited, again.repeat], [false, true]);
+      assert.strictEqual((await service.balance(ravi)).total - before, 5000, "never twice");
+    });
+
+    await test("another account's purchase token is refused", async () => {
+      await assert.rejects(play.redeem(meera, { productId: "pack_5000", purchaseToken: "tok-1" }, { fetchImpl: google }),
+        (e) => e.code === "account");
+      purchases.set("tok-2", { purchaseState: 0, orderId: "GPA.2", obfuscatedExternalAccountId: String(ravi) });
+      await assert.rejects(play.redeem(meera, { productId: "pack_1000", purchaseToken: "tok-2" }, { fetchImpl: google }),
+        (e) => e.code === "account");
+    });
+
+    await test("pending, cancelled and unknown purchases add nothing", async () => {
+      purchases.set("tok-p", { purchaseState: 2, obfuscatedExternalAccountId: String(meera) });
+      purchases.set("tok-c", { purchaseState: 1, obfuscatedExternalAccountId: String(meera) });
+      const before = (await service.balance(meera)).total;
+      await assert.rejects(play.redeem(meera, { productId: "pack_1000", purchaseToken: "tok-p" }, { fetchImpl: google }), (e) => e.code === "pending");
+      await assert.rejects(play.redeem(meera, { productId: "pack_1000", purchaseToken: "tok-c" }, { fetchImpl: google }), (e) => e.code === "cancelled");
+      await assert.rejects(play.redeem(meera, { productId: "pack_1000", purchaseToken: "tok-x" }, { fetchImpl: google }), (e) => e.code === "unknown");
+      await assert.rejects(play.redeem(meera, { productId: "gold", purchaseToken: "tok-c" }, { fetchImpl: google }), (e) => e.code === "sku");
+      assert.strictEqual((await service.balance(meera)).total, before);
+    });
+
+    await test("a plan bought on Play becomes the account's plan", async () => {
+      purchases.set("tok-plan", { purchaseState: 0, orderId: "GPA.3", obfuscatedExternalAccountId: String(meera) });
+      const r = await play.redeem(meera, { productId: "plus", purchaseToken: "tok-plan" }, { fetchImpl: google });
+      assert.strictEqual(r.credited, true);
+      assert.strictEqual((await service.summary(meera)).plan.id, "plus");
+    });
+    delete process.env.GOOGLE_PLAY_SERVICE_ACCOUNT;
+  }
+
   env({});
   console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
   setTimeout(() => process.exit(process.exitCode || 0), 50).unref();

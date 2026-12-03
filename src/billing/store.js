@@ -190,6 +190,24 @@ async function claimPaid(providerId, paymentId) {
       WHERE provider = 'razorpay' AND provider_id = $1 AND status = 'created' RETURNING *`,
     [String(providerId), String(paymentId || ""), Date.now()]);
 }
+/** A Google Play purchase, recorded as paid exactly once (null if it already was). */
+async function claimPlayOrder({ userId, sku, amountPaise, token, orderId }) {
+  await migrate();
+  const t = Date.now();
+  return one(
+    `INSERT INTO wallet_orders (user_id, sku, amount_paise, provider, provider_id, payment_id, status, created_at, paid_at)
+     VALUES ($1,$2,$3,'play',$4,$5,'paid',$6,$6)
+     ON CONFLICT (provider, provider_id) WHERE provider_id <> '' DO NOTHING RETURNING *`,
+    [Number(userId), sku, Math.round(amountPaise), String(token), String(orderId || ""), t]);
+}
+async function orderByToken(provider, token) {
+  await migrate();
+  return one("SELECT * FROM wallet_orders WHERE provider = $1 AND provider_id = $2", [provider, String(token)]);
+}
+/** Undoes a claim whose credits could not be added, so a retry can add them. */
+async function unclaimOrder(id) {
+  await run("DELETE FROM wallet_orders WHERE id = $1 AND provider = 'play'", [Number(id)]);
+}
 async function orderByProvider(providerId) {
   await migrate();
   return one("SELECT * FROM wallet_orders WHERE provider = 'razorpay' AND provider_id = $1", [String(providerId)]);
@@ -234,6 +252,7 @@ async function totals() {
 module.exports = {
   migrate, indiaDay, get, spend, addPack, setPlan, ledger,
   createOrder, attachOrder, failOrder, claimPaid, orderByProvider,
+  claimPlayOrder, orderByToken, unclaimOrder,
   settings, setSetting, totals,
   USER_TABLES: [["wallets", "user_id"], ["wallet_ledger", "user_id"]],
 };
