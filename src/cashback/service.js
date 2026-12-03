@@ -139,10 +139,18 @@ function pick(src, names) {
  * word nobody has seen before. CASHBACK_STATUS_WORDS (JSON: {confirmed:[…],
  * rejected:[…], pending:[…]}) adds a network's own vocabulary.
  */
+//
+// CONFIRMED ONLY WHEN THE NETWORK OWES US (owner, 2026-12-03). A store's
+// "validated" / "approved" comes 15-90 days before Cuelinks pays us, and a
+// chargeback can still follow; cashback the user could withdraw then would
+// be paid out of our own pocket. So those words keep the purchase pending,
+// and it is confirmed (withdrawable) at "payable" / "invoice_raised" /
+// "paid".
 const STATUS_WORDS = {
-  confirmed: ["validated", "valid", "approved", "confirmed", "payable", "paid", "success", "successful", "settled"],
+  confirmed: ["confirmed", "payable", "invoice_raised", "invoice raised", "paid", "settled"],
   rejected: ["rejected", "cancelled", "canceled", "declined", "invalid", "failed", "returned", "refunded", "reversed", "void"],
-  pending: ["pending", "new", "tracked", "open", "processing", "in process", "awaiting validation", "pending approval", "unpaid", ""],
+  pending: ["pending", "new", "tracked", "open", "processing", "in process", "awaiting validation", "pending approval", "unpaid",
+    "validated", "valid", "approved", "success", "successful", ""],
 };
 function statusWords() {
   const out = { confirmed: [...STATUS_WORDS.confirmed], rejected: [...STATUS_WORDS.rejected], pending: [...STATUS_WORDS.pending] };

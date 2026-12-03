@@ -104,7 +104,10 @@ function trackedUrl(m, target, { clickId } = {}) {
     u.searchParams.set("tag", process.env.AMAZON_ASSOCIATE_TAG);
     return { url: u.toString(), tracked: true, network: "amazon" };
   }
-  if ((m.program === "network" || m.program === "amazon") && process.env.CUELINKS_CID) {
+  // NEVER AMAZON THROUGH CUELINKS (owner, 2026-12-03): Cuelinks' Amazon
+  // campaign forbids app traffic ("Conversions would get rejected"), so an
+  // Amazon link without our own Associates tag opens plainly, untracked.
+  if (m.program === "network" && process.env.CUELINKS_CID) {
     const u = new URL("https://linksredirect.com/");
     u.searchParams.set("cid", process.env.CUELINKS_CID);
     u.searchParams.set("source", "linkkit");
