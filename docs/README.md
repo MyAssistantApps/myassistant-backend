@@ -9,6 +9,7 @@ came from. Read this page first, then the document for your task.
 | [LAUNCH_READINESS.md](LAUNCH_READINESS.md) | What the December 2026 audits checked, what was fixed, what Google Play still needs, and the open items before a public launch. |
 | [SCALING_PLAN.md](SCALING_PLAN.md) | How many users the system holds today (measured), what breaks first under a sudden rush, and the staged plan to 10 lakh users. |
 | [GROWTH_STRATEGY.md](GROWTH_STRATEGY.md) | Market, positioning, pricing, unit economics, the 90-day launch plan and the revenue streams to prioritise. |
+| [INFRA_AND_AI_COST.md](INFRA_AND_AI_COST.md) | Caching today (no Redis), how to cut AI cost, why to stay on PostgreSQL, and the move to AWS. |
 | [AFFILIATE_PROGRAMS.md](AFFILIATE_PROGRAMS.md) | Amazon Associates India and Cuelinks: rules, commission, cashback, payouts, and the setup steps. |
 | [OWNER_ACTIONS.md](OWNER_ACTIONS.md) | Everything only the owner can do: sign-ups, keys, store and compliance steps. |
 | [RIDES.md](RIDES.md) | Cabs, food, groceries and parcels: providers and how they plug in. |
