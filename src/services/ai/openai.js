@@ -180,6 +180,61 @@ function mediaPart(mime, data, filename) {
  * The simple shape the router's generateReply takes:
  * [{ role: "user"|"assistant"|"system", content, images?: [{mime,data,filename?}] }]
  */
+/**
+ * PROMPT CACHING (2026-12-03). OpenAI bills a repeated request prefix at a
+ * fraction of the price and answers it faster, but only up to the first
+ * byte that differs. Measured on this account: the request is laid out as
+ * system prompt, then tools, then messages. Our system prompt ended with
+ * what changes every turn (the clock, memories, unread messages, THIS TURN
+ * notes), so the tools and the whole conversation after it were never
+ * cached.
+ *
+ * The prompt builders put TURN_MARK between what stays the same and what
+ * changes. Here the part after the mark leaves the system prompt and goes
+ * in as a system message just before the newest user message: the stable
+ * rules, the tools and the earlier conversation now form a prefix that
+ * repeats from turn to turn. A prompt without the mark is sent as before.
+ */
+const TURN_MARK = "\n\n=== THIS TURN'S CONTEXT ===\n";
+const MARK_TEXT = TURN_MARK.trim();
+
+function splitSystem(system) {
+  const s = String(system || "");
+  const i = s.indexOf(MARK_TEXT);
+  if (i < 0) return { stable: s, turn: "" };
+  return { stable: s.slice(0, i).trimEnd(), turn: s.slice(i + MARK_TEXT.length).trim() };
+}
+
+/** The prompt as one text, for paths that take a single instruction. */
+function joinSystem(system) {
+  const { stable, turn } = splitSystem(system);
+  return turn ? `${stable}\n\n${turn}` : stable;
+}
+
+/** Moves the turn's context next to the newest user message. */
+function placeTurnContext(out, system) {
+  const { stable, turn } = splitSystem(system);
+  if (!turn) return out;
+  if (out.length && out[0].role === "system") out[0] = { role: "system", content: stable };
+  let at = out.length;
+  for (let k = out.length - 1; k > 0; k--) {
+    if (out[k].role === "user") { at = k; break; }
+  }
+  out.splice(at, 0, { role: "system", content: turn });
+  return out;
+}
+
+/** A stable, anonymous cache key per user: one person's turns share a prefix. */
+function cacheKeyFor(userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return undefined;
+  return "u" + require("crypto").createHash("sha256").update(`myassistant:${uid}`).digest("hex").slice(0, 20);
+}
+
+function currentUserId() {
+  try { return require("../../ops/spend").currentUser(); } catch (_) { return undefined; }
+}
+
 function fromSimple(system, messages) {
   const out = [];
   if (system) out.push({ role: "system", content: String(system) });
@@ -286,13 +341,14 @@ function toTools(declarations) {
  */
 async function chat({
   messages, contents, system, model, json = false, schema = null, declarations = [],
-  temperature, maxTokens, timeoutMs = TIMEOUT_MS, stream = false, onDelta = () => {},
+  temperature, maxTokens, timeoutMs = TIMEOUT_MS, stream = false, onDelta = () => {}, cacheKey,
 } = {}) {
   const started = Date.now();
   const m = model || models.chat();
   const body = {
     model: m,
-    messages: contents ? fromContents(system, contents) : fromSimple(system, messages),
+    messages: placeTurnContext(contents ? fromContents(system, contents) : fromSimple(system, messages), system),
+    ...((cacheKey || cacheKeyFor(currentUserId())) ? { prompt_cache_key: cacheKey || cacheKeyFor(currentUserId()) } : {}),
     ...(declarations.length ? { tools: toTools(declarations) } : {}),
     // GPT-5 and later reason by default; Chat Completions refuses function
     // tools with reasoning on some (gpt-6-luna), and a reply waits on it.
@@ -630,7 +686,8 @@ async function realtimeClientSecret({ voice, instructions = "", tools = [], mode
     body: {
       session: {
         type: "realtime", model: m,
-        ...(instructions ? { instructions: String(instructions).slice(0, 60_000) } : {}),
+        // One instruction text: the realtime session has no turn layout.
+        ...(instructions ? { instructions: joinSystem(instructions).slice(0, 60_000) } : {}),
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
@@ -765,5 +822,5 @@ module.exports = {
   ready, key, models, VOICES, OpenAIError, isBusy, busy: () => Date.now() < busyUntil,
   chat, transcribe, speak, speakStream, imageGenerate, imageEdit, realtimeClientSecret, ACCENT, webSearch, plausibleTranscript,
   // for tests
-  fromSimple, fromContents, toTools, wavWrap, imageSize,
+  fromSimple, fromContents, toTools, wavWrap, imageSize, TURN_MARK, splitSystem, joinSystem, placeTurnContext, cacheKeyFor,
 };

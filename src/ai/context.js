@@ -564,6 +564,12 @@ async function prepare(uid, body) {
   // say his words in his own voice, and nowhere else.
   const escalation = require("../agents/escalation");
   if (!escalation.offered({ mode, build })) decls = decls.filter((d) => d.name !== escalation.TOOL);
+  // THE SAME ORDER EVERY TURN (prompt caching, 2026-12-03): OpenAI caches
+  // the request up to the first byte that differs, and the tools follow the
+  // system prompt. The always-offered CORE tools go first in one fixed order,
+  // the turn's own picks after them by name, so a new pick no longer breaks
+  // the cache for the tools before it. Live sessions keep their fixed set.
+  if (mode !== "live") decls = stableToolOrder(decls);
   const tools = decls.map((d) => ({ name: d.name, description: d.description, parameters: jsonSchema(d.parameters) }));
   tm.mark("tools");
 
@@ -604,6 +610,9 @@ async function prepare(uid, body) {
       (decls.some((d) => d.name === "hand_to_manager")
         ? "\n\n" + require("../agents/escalation").managerRule(assistantName) : "") +
       (limits ? "\n\n" + limits : "") +
+      // Everything above is the same turn after turn for this person and
+      // phone; everything below changes (prompt caching, see TURN_MARK).
+      (mode === "live" ? "" : require("../services/ai/openai").TURN_MARK) +
       voiceTail({ unreadMessages: unread, personalContext, tzOffsetMin: tz, languageAsk }) +
       thisTurn;
   } else {
@@ -613,6 +622,7 @@ async function prepare(uid, body) {
     system = runtime.systemPrompt(
       "\n\n" + [expressive ? EXPRESSIVE_SPEECH : "",
         require("../agents/appGuide").appGuide(assistantName),
+        require("../services/ai/openai").TURN_MARK.trim(),
         extra, last, languageAsk,
         unreadBlock(unread).trim()].filter(Boolean).join("\n"),
       { appBuild: build }
@@ -635,4 +645,16 @@ async function prepare(uid, body) {
   };
 }
 
-module.exports = { prepare, jsonSchema, SHORTCUT_TOOLS, NO_RX, LIVE_MEMORIES };
+/** CORE tools first in their fixed order, then the rest by name. */
+function stableToolOrder(decls) {
+  const core = [...require("../tools/relevance").CORE];
+  const rank = new Map(core.map((n, i) => [n, i]));
+  return [...decls].sort((a, b) => {
+    const ra = rank.has(a.name) ? rank.get(a.name) : Infinity;
+    const rb = rank.has(b.name) ? rank.get(b.name) : Infinity;
+    if (ra !== rb) return ra - rb;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+}
+
+module.exports = { _stableToolOrder: stableToolOrder, prepare, jsonSchema, SHORTCUT_TOOLS, NO_RX, LIVE_MEMORIES };

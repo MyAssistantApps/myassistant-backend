@@ -281,6 +281,10 @@ function stubRuntime(reply = "Done.", impl = null) {
   console.log("\na patient is phoned once");
 
   await atest("two overlapping recall sweeps phone the patient once", async () => {
+    // Patients are phoned only in calling hours (REMINDER_CALL_HOURS, IST);
+    // the test must not depend on the time of day it runs.
+    const hours = process.env.REMINDER_CALL_HOURS;
+    process.env.REMINDER_CALL_HOURS = "0-24";
     const dialled = [];
     agent.enabled = () => true;
     agent.start = async (a) => { dialled.push(a); return { id: `stub-${dialled.length}` }; };
@@ -319,6 +323,7 @@ function stubRuntime(reply = "Done.", impl = null) {
     } finally {
       agent.enabled = realAgent.enabled;
       agent.start = realAgent.start;
+      if (hours === undefined) delete process.env.REMINDER_CALL_HOURS; else process.env.REMINDER_CALL_HOURS = hours;
     }
   });
 
