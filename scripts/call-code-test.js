@@ -212,6 +212,62 @@ const lastCode = () => calls[calls.length - 1].code;
     await db.run("DELETE FROM phone_call_codes WHERE user_id = ANY($1::int[])", [[A, B]]).catch(() => {});
     await db.run("DELETE FROM users WHERE id = ANY($1::int[])", [[A, B]]).catch(() => {});
   }
+  console.log("\ncodes by WhatsApp");
+  {
+    const C = await mk("Meera");
+    const WA_PHONE = "+919845099999";
+    const sent = [];
+    cc._setWhatsApp(async (m) => { sent.push(m); return `wamid-${sent.length}`; });
+    const env = (set) => {
+      for (const k of ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "PHONE_VERIFY_CALL"]) delete process.env[k];
+      Object.assign(process.env, set);
+    };
+    try {
+      await test("without WhatsApp set up, the code is still read out by the caller", () => {
+        env({});
+        assert.strictEqual(cc.channel(), "call");
+      });
+
+      await test("with WhatsApp set up, codes go by WhatsApp and nobody is phoned", async () => {
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123" });
+        assert.strictEqual(cc.channel(), "whatsapp");
+        const before = calls.length;
+        const r = await cc.start(C, WA_PHONE);
+        assert.strictEqual(r.channel, "whatsapp");
+        assert.strictEqual(calls.length, before, "no voice call");
+        assert.strictEqual(sent.length, 1);
+        assert.strictEqual(sent[0].to, WA_PHONE);
+        assert.match(sent[0].code, /^\d{6}$/);
+        const row = await db.one("SELECT channel, code_hash FROM phone_call_codes WHERE user_id = $1 ORDER BY id DESC LIMIT 1", [C]);
+        assert.strictEqual(row.channel, "whatsapp");
+        assert.ok(!row.code_hash.includes(sent[0].code), "only a hash is stored");
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, sent[0].code), { ok: true });
+      });
+
+      await test("the voice call can be kept beside WhatsApp, or switched off entirely", () => {
+        env({ PHONE_VERIFY_CALL: "off" });
+        assert.strictEqual(cc.channel(), "", "nothing set up: no way to send a code");
+        assert.strictEqual(cc.configured(), false);
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123", PHONE_VERIFY_CALL: "off" });
+        assert.strictEqual(cc.channel(), "whatsapp");
+      });
+
+      await test("a failed WhatsApp send says so plainly and leaves no live code", async () => {
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123" });
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        cc._setWhatsApp(async () => { throw new Error("whatsapp 400 131026"); });
+        await assert.rejects(cc.start(C, WA_PHONE), /uses WhatsApp/);
+        const live = await db.one("SELECT COUNT(*)::int AS n FROM phone_call_codes WHERE user_id = $1 AND expires_at > $2", [C, Date.now()]);
+        assert.strictEqual(live.n, 0);
+      });
+    } finally {
+      env({});
+      cc._setWhatsApp(null);
+      await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]).catch(() => {});
+      await db.run("DELETE FROM users WHERE id = $1", [C]).catch(() => {});
+    }
+  }
+
   console.log(`\n${passed} passed`);
   process.exit(process.exitCode || 0);
 })();

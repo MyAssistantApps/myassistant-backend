@@ -3,7 +3,8 @@
  *
  *   GET  /phone          → { phone, verified }
  *   GET  /phone/methods  → { sim, call, typed }   which ways this server accepts
- *   POST /phone/call-code   { phone }       → { ok, expiresAt }  our caller reads a code
+ *   POST /phone/call-code   { phone }       → { ok, expiresAt, channel }  a 6-digit code
+ *                                             by WhatsApp, or read out by our caller
  *   POST /phone/call-verify { phone, code } → { ok, phone, user }
  *   POST /phone/verify   { pnvToken }      → { ok, phone, user }
  *
@@ -89,7 +90,9 @@ async function assignNumber(uid, phone, res) {
 // What the verify screen may offer. "sim" is Phone Number Verification;
 // "typed" is the testing switch below. The app asks rather than assumes.
 router.get("/methods", (_req, res) =>
-  res.json({ sim: pnv.configured(), call: callCode.configured(), typed: devVerifyAllowed() })
+  // `call` keeps its name for older app builds: "a code can be sent".
+  // `channel` says how ("whatsapp" or "call"), for the wording.
+  res.json({ sim: pnv.configured(), call: callCode.configured(), channel: callCode.channel(), typed: devVerifyAllowed() })
 );
 
 /**
@@ -103,7 +106,7 @@ router.get("/methods", (_req, res) =>
 // calls and ring strangers. 15 a day leaves room for a shared carrier IP.
 const callCodeByIp = require("express-rate-limit")({
   windowMs: 24 * 3600 * 1000, max: 15, standardHeaders: false, legacyHeaders: false,
-  message: { error: "Too many verification calls from this network today. Please try again tomorrow." },
+  message: { error: "Too many verification codes from this network today. Please try again tomorrow." },
 });
 router.post("/call-code", callCodeByIp, async (req, res) => {
   const uid = Number(req.user?.sub);
@@ -116,9 +119,9 @@ router.post("/call-code", callCodeByIp, async (req, res) => {
   if (owner && owner.id !== uid) return res.status(409).json({ error: TAKEN });
   try {
     const r = await callCode.start(uid, phone);
-    res.json({ ok: true, phone, expiresAt: r.expiresAt });
+    res.json({ ok: true, phone, expiresAt: r.expiresAt, channel: r.channel });
   } catch (e) {
-    res.status(e.status || 500).json({ error: e.status ? e.message : "Unable to place the call." });
+    res.status(e.status || 500).json({ error: e.status ? e.message : "Unable to send the code." });
   }
 });
 

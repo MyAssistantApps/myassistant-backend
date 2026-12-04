@@ -158,3 +158,42 @@ real users would get pretend cabs and orders, clearly marked TEST.
 | Porter or 1mg docs | Fill in their calls in `src/orders/providers.js` and test |
 | Places key | Nothing; it starts working at once |
 | Play account | Upload the Play build and fill in the declarations with you |
+
+---
+
+## WhatsApp verification codes
+
+Added 2026-12-03. Sign-up codes go by WhatsApp instead of a voice call. A WhatsApp
+authentication message costs about Rs 0.12, against about Rs 5 for a Firebase SMS
+and the cost of a voice call. It arrives at any hour, and Android can fill it in by
+itself. Until this is set up, the server keeps using the voice call.
+
+1. **Meta Business account.** In business.facebook.com, complete **Business
+   Verification** for the company (registration certificate, GST, address).
+2. **WhatsApp Business number.** In the WhatsApp Manager, add a phone number for
+   MyAssistant. It must not be registered on the WhatsApp or WhatsApp Business app.
+   Set the display name to "MyAssistant" and wait for it to be approved.
+3. **Authentication template.** In the WhatsApp Manager, go to Message templates,
+   then Create:
+   - Category: **Authentication**
+   - Name: `myassistant_otp`
+   - Language: English
+   - Code delivery: **Copy code** (one-tap autofill can be added later)
+   - Add the security line "For your security, do not share this code" and an
+     expiry of 10 minutes.
+   - Submit it; approval usually takes minutes.
+4. **Access token.** In Business Settings, go to System users, then Add: create an
+   admin system user, assign it the WhatsApp account, and generate a **permanent
+   token** with `whatsapp_business_messaging` and `whatsapp_business_management`.
+5. **Payment method.** Add one in the WhatsApp Manager (billing is per message).
+6. **Send the team only:** the **Phone number ID** (WhatsApp Manager, API setup).
+   Put these lines in the server's `.env` yourself:
+   `WHATSAPP_TOKEN=<the token>` and `WHATSAPP_PHONE_NUMBER_ID=<the id>`.
+   Then redeploy. Voice calls stop as soon as WhatsApp is set up.
+
+Optional settings:
+- `WHATSAPP_OTP_TEMPLATE` (default `myassistant_otp`)
+- `WHATSAPP_OTP_LANG` (default `en`)
+- `WHATSAPP_CODE_DAILY_LIMIT` (default 20000)
+- `PHONE_VERIFY_CALL=on` keeps the voice call alongside WhatsApp; `off` never calls.
+
