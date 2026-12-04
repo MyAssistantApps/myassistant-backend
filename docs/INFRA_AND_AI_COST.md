@@ -27,7 +27,7 @@ are enough, and Redis would compete for the one vCPU. **Add Redis
 
 ## 2. Cutting AI cost (in order of value)
 
-1. **Get the prompt cache to hit.**
+1. **Get the prompt cache to hit.** *(Done 2026-12-03; see below.)*
    - How it works:
      - OpenAI bills repeated prefixes (1,024 tokens and more) at a large discount and answers them faster.
      - Our system prompt already puts the fixed rules first and the user's details after them (`src/agents/runtime.js`).
@@ -111,6 +111,19 @@ rewrite.
 - Uploaded files written to S3 instead of the local `data/` folder.
 - The scheduler and job worker as a separate service (the same code, started with a flag).
 - Health checks already exist (`/health`, `/health/ready`).
+
+## Prompt caching: done (2026-12-03)
+- What changed:
+  - The per-turn part of the system prompt (`TURN_MARK` in `src/services/ai/openai.js`) now goes next to the newest
+    user message.
+  - Tools keep one order: CORE first, then the rest by name.
+  - Each request carries an anonymous per-user `prompt_cache_key`.
+- Measured on dev with the real voice prompt and real tools, on a user's second turn: **cached input went from 18%
+  to 95%** of the prompt (1,664 to 8,832 of about 9,300 tokens).
+- With cached input billed at a fraction of the normal price, this cuts the input cost of follow-up turns by roughly
+  three quarters, and replies start sooner.
+- Tests: `npm run test:prompt-cache`.
+- Live voice is unchanged: it is one realtime session, which OpenAI caches on its own.
 
 ## 5. Making the code base better
 - **Split the very large files.**
