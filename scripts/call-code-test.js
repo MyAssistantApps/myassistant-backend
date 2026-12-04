@@ -219,7 +219,7 @@ const lastCode = () => calls[calls.length - 1].code;
     const sent = [];
     cc._setWhatsApp(async (m) => { sent.push(m); return `wamid-${sent.length}`; });
     const env = (set) => {
-      for (const k of ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "PHONE_VERIFY_CALL"]) delete process.env[k];
+      for (const k of ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "PHONE_VERIFY_CALL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID"]) delete process.env[k];
       Object.assign(process.env, set);
     };
     try {
@@ -260,8 +260,41 @@ const lastCode = () => calls[calls.length - 1].code;
         const live = await db.one("SELECT COUNT(*)::int AS n FROM phone_call_codes WHERE user_id = $1 AND expires_at > $2", [C, Date.now()]);
         assert.strictEqual(live.n, 0);
       });
+
+      const texts = [];
+      cc._setSms(async (m) => { texts.push(m); return `sms-${texts.length}`; });
+      const ALL = { WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123", MSG91_AUTH_KEY: "k", MSG91_OTP_TEMPLATE_ID: "tpl" };
+
+      await test("with SMS set up too, WhatsApp comes first and SMS is offered as well", () => {
+        env(ALL);
+        assert.deepStrictEqual(cc.channels(), ["whatsapp", "sms"]);
+        env({ MSG91_AUTH_KEY: "k", MSG91_OTP_TEMPLATE_ID: "tpl" });
+        assert.deepStrictEqual(cc.channels(), ["sms"], "SMS alone replaces the voice call");
+      });
+
+      await test("a number not on WhatsApp gets the same kind of code by SMS, by itself", async () => {
+        env(ALL);
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        cc._setWhatsApp(async () => { throw new Error("whatsapp 400 131026"); });
+        const r = await cc.start(C, WA_PHONE);
+        assert.strictEqual(r.channel, "sms");
+        assert.strictEqual(texts.length, 1);
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, texts[0].code), { ok: true });
+        cc._setWhatsApp(async (m) => { sent.push(m); return "w"; });
+      });
+
+      await test("the person can ask for SMS instead of WhatsApp", async () => {
+        env(ALL);
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        const before = sent.length;
+        const r = await cc.start(C, WA_PHONE, { via: "sms" });
+        assert.strictEqual(r.channel, "sms");
+        assert.strictEqual(sent.length, before, "no WhatsApp message");
+        await assert.rejects(cc.start(C, WA_PHONE, { via: "call" }), /not available/);
+      });
     } finally {
       env({});
+      cc._setSms(null);
       cc._setWhatsApp(null);
       await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]).catch(() => {});
       await db.run("DELETE FROM users WHERE id = $1", [C]).catch(() => {});

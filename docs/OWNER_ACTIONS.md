@@ -197,3 +197,31 @@ Optional settings:
 - `WHATSAPP_CODE_DAILY_LIMIT` (default 20000)
 - `PHONE_VERIFY_CALL=on` keeps the voice call alongside WhatsApp; `off` never calls.
 
+## SMS verification codes (backup for numbers not on WhatsApp)
+
+Added 2026-12-04. When a WhatsApp code cannot be sent, the server sends the same
+code by SMS by itself. The app also offers "Send by SMS Instead" 15 seconds after a
+WhatsApp code. The provider is **MSG91**, at about Rs 0.2 to 0.3 per SMS. Indian
+rules (TRAI) require the company, the sender name and the message text to be
+registered on a **DLT** portal first, which usually takes 1 to 2 weeks.
+
+1. **DLT registration** (on any operator's portal, for example Jio TrueConnect or
+   Vodafone Idea Vilpower):
+   - Register the company as a Principal Entity (PAN, GST, authorisation letter).
+   - Register a sender id (header), for example `MYASST`.
+   - Register a **Service Implicit** template with one variable, for example
+     `{#var#} is your MyAssistant verification code. It expires in 10 minutes. Do not share it with anyone. - Allaccess`.
+2. **MSG91 account** (msg91.com): sign up as the company, complete KYC, add the DLT
+   Entity id, and add the sender id and the DLT template id.
+3. **MSG91 Flow template:** create a Flow with that SMS template. Use `##otp##` in
+   place of `{#var#}`, and note the Flow's **template id**.
+4. **Recharge** a small amount (SMS is prepaid).
+5. Put these lines in the server's `.env` yourself:
+   `MSG91_AUTH_KEY=<the auth key>` and `MSG91_OTP_TEMPLATE_ID=<the Flow template id>`.
+   If the variable is not `otp`, also set `MSG91_OTP_VAR=<name>`. Then redeploy.
+
+Optional settings:
+- `SMS_CODE_DAILY_LIMIT` (default 5000)
+
+With only SMS set up (no WhatsApp), codes go by SMS and voice calls stop.
+

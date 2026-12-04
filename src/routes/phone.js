@@ -3,8 +3,8 @@
  *
  *   GET  /phone          → { phone, verified }
  *   GET  /phone/methods  → { sim, call, typed }   which ways this server accepts
- *   POST /phone/call-code   { phone }       → { ok, expiresAt, channel }  a 6-digit code
- *                                             by WhatsApp, or read out by our caller
+ *   POST /phone/call-code   { phone, via? } → { ok, expiresAt, channel }  a 6-digit code
+ *                                             by WhatsApp, SMS, or read out by our caller
  *   POST /phone/call-verify { phone, code } → { ok, phone, user }
  *   POST /phone/verify   { pnvToken }      → { ok, phone, user }
  *
@@ -92,7 +92,8 @@ async function assignNumber(uid, phone, res) {
 router.get("/methods", (_req, res) =>
   // `call` keeps its name for older app builds: "a code can be sent".
   // `channel` says how ("whatsapp" or "call"), for the wording.
-  res.json({ sim: pnv.configured(), call: callCode.configured(), channel: callCode.channel(), typed: devVerifyAllowed() })
+  res.json({ sim: pnv.configured(), call: callCode.configured(), channel: callCode.channel(),
+    channels: callCode.channels(), typed: devVerifyAllowed() })
 );
 
 /**
@@ -118,7 +119,9 @@ router.post("/call-code", callCodeByIp, async (req, res) => {
   const owner = await db.one("SELECT id FROM users WHERE phone_number = $1 LIMIT 1", [phone]);
   if (owner && owner.id !== uid) return res.status(409).json({ error: TAKEN });
   try {
-    const r = await callCode.start(uid, phone);
+    // `via` asks for one channel ("sms" for "Send by SMS Instead").
+    const via = ["whatsapp", "sms", "call"].includes(req.body?.via) ? req.body.via : undefined;
+    const r = await callCode.start(uid, phone, { via });
     res.json({ ok: true, phone, expiresAt: r.expiresAt, channel: r.channel });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.status ? e.message : "Unable to send the code." });

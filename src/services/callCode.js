@@ -28,12 +28,15 @@ const { query, one, run } = require("../db");
 const TTL_MS = 10 * 60 * 1000;
 const MAX_TRIES = 5;
 const LIMITS = {
-  perUserHour: 2,
-  perUserDay: 4,
+  // 3 an hour: room for WhatsApp, its SMS backup and one more try.
+  perUserHour: 3,
+  perUserDay: 5,
   perPhoneDay: 3,
   globalDay: Number(process.env.CALL_CODE_DAILY_LIMIT || 300),
   // WhatsApp codes cost about Rs 0.12 each: a much higher whole-server cap.
   globalDayWhatsapp: Number(process.env.WHATSAPP_CODE_DAILY_LIMIT || 20000),
+  // SMS through an Indian provider: about Rs 0.2 to 0.3 each.
+  globalDaySms: Number(process.env.SMS_CODE_DAILY_LIMIT || 5000),
 };
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -55,7 +58,7 @@ function migrate() {
       );
       CREATE INDEX IF NOT EXISTS idx_call_codes_user ON phone_call_codes(user_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_call_codes_phone ON phone_call_codes(phone, created_at);
-      -- How the code travelled (2026-12-03): 'call' (Bolna) or 'whatsapp'.
+      -- How the code travelled (2026-12-03): 'call' (Bolna), 'whatsapp' or 'sms'.
       ALTER TABLE phone_call_codes ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'call';
       CREATE INDEX IF NOT EXISTS idx_call_codes_channel ON phone_call_codes(channel, created_at);
     `).catch((e) => {
@@ -78,8 +81,11 @@ function bolnaCfg() {
  * HOW THE CODE TRAVELS (owner, 2026-12-03: "we don't need a voice-based
  * OTP"). WhatsApp first: an authentication template through Meta's Cloud
  * API costs about Rs 0.12 a code, arrives at any hour and fills itself in
- * on Android. The voice call is kept only for a server with no WhatsApp
- * set up (PHONE_VERIFY_CALL=on keeps it alongside; =off never calls).
+ * on Android. SMS (owner, 2026-12-04: "an Indian SMS provider backup")
+ * through MSG91, about Rs 0.2 to 0.3 a code, for numbers not on WhatsApp:
+ * used by itself when a WhatsApp send fails, or when the person asks for
+ * it. The voice call is kept only for a server with neither set up
+ * (PHONE_VERIFY_CALL=on keeps it alongside; =off never calls).
  *
  * WhatsApp env: WHATSAPP_TOKEN (a system-user token), WHATSAPP_PHONE_NUMBER_ID,
  * WHATSAPP_OTP_TEMPLATE (an approved AUTHENTICATION template, default
@@ -97,17 +103,33 @@ function whatsappReady() {
   const c = waCfg();
   return Boolean(c.token && c.numberId && process.env.JWT_SECRET);
 }
+function smsCfg() {
+  return {
+    key: process.env.MSG91_AUTH_KEY || "",
+    template: process.env.MSG91_OTP_TEMPLATE_ID || "",
+    variable: process.env.MSG91_OTP_VAR || "otp",
+  };
+}
+function smsReady() {
+  const c = smsCfg();
+  return Boolean(c.key && c.template && process.env.JWT_SECRET);
+}
 function callReady() {
   const c = bolnaCfg();
   const wanted = String(process.env.PHONE_VERIFY_CALL || "auto").toLowerCase();
   if (wanted === "off") return false;
-  if (wanted !== "on" && whatsappReady()) return false;
+  if (wanted !== "on" && (whatsappReady() || smsReady())) return false;
   return Boolean(c.key && c.from && c.agent && process.env.JWT_SECRET);
 }
 
-/** "whatsapp", "call", or "" when no way to send a code is set up. */
+/** Every way a code can be sent here, best first: WhatsApp, SMS, call. */
+function channels() {
+  return [whatsappReady() && "whatsapp", smsReady() && "sms", callReady() && "call"].filter(Boolean);
+}
+
+/** The first choice: "whatsapp", "sms", "call", or "" when none is set up. */
 function channel() {
-  return whatsappReady() ? "whatsapp" : callReady() ? "call" : "";
+  return channels()[0] || "";
 }
 
 /** Offered only when a channel is set up — the app asks /phone/methods. */
@@ -199,15 +221,20 @@ async function placeBolnaCall({ to, code, userName, honorific }) {
 let dial = placeBolnaCall;
 
 /**
- * Rings [phone] with a fresh code. Throws CallCodeError with a message the
- * app can show. Returns {expiresAt}.
+ * Sends [phone] a fresh code. [via] asks for one channel ("whatsapp",
+ * "sms", "call"); without it the best one set up is used. A WhatsApp send
+ * that fails (most often: the number is not on WhatsApp) falls back to SMS
+ * by itself when SMS is set up. Throws CallCodeError with a message the app
+ * can show. Returns {expiresAt, channel}.
  */
-async function start(uid, phone, { now = Date.now() } = {}) {
+async function start(uid, phone, { now = Date.now(), via: asked } = {}) {
   await migrate();
-  const via = channel();
-  if (!via) throw new CallCodeError("Phone verification is currently unavailable.", 503);
+  const ready = channels();
+  if (!ready.length) throw new CallCodeError("Phone verification is currently unavailable.", 503);
+  if (asked && !ready.includes(asked)) throw new CallCodeError("That way of sending the code is not available.", 400);
   if (!callable(phone)) throw new CallCodeError("Please enter an Indian mobile number (+91).");
-  const what = via === "whatsapp" ? "codes" : "calls";
+  const first = asked || ready[0];
+  const what = first === "call" ? "calls" : "codes";
 
   if ((await countSince("user_id = $1 AND created_at > $2", [uid, now - HOUR])) >= LIMITS.perUserHour ||
       (await countSince("user_id = $1 AND created_at > $2", [uid, now - DAY])) >= LIMITS.perUserDay) {
@@ -216,43 +243,79 @@ async function start(uid, phone, { now = Date.now() } = {}) {
   if ((await countSince("phone = $1 AND created_at > $2", [phone, now - DAY])) >= LIMITS.perPhoneDay) {
     throw new CallCodeError(`This number has received too many ${what} today. Please try again tomorrow.`, 429);
   }
-  const cap = via === "whatsapp" ? LIMITS.globalDayWhatsapp : LIMITS.globalDay;
-  if ((await countSince("channel = $1 AND created_at > $2", [via, now - DAY])) >= cap) {
-    throw new CallCodeError("Phone verification is temporarily at capacity. Please try again later.", 503);
-  }
 
   const u = await one("SELECT name, gender FROM users WHERE id = $1", [uid]).catch(() => null);
   const userName = String(u?.name || "").trim().split(/\s+/)[0] || "there";
   const honorific = u?.gender === "female" ? "Ma'am" : u?.gender === "male" ? "Sir" : "there";
 
+  // WhatsApp, then SMS if WhatsApp cannot deliver: one code, one row.
+  const order = first === "whatsapp" && ready.includes("sms") && !asked ? ["whatsapp", "sms"] : [first];
   const code = newCode();
-  // Count the attempt BEFORE dialling, so a failing provider still uses up
-  // the allowance (nobody can loop on errors to ring a number).
-  const row = await one(
-    `INSERT INTO phone_call_codes (user_id, phone, code_hash, created_at, expires_at, channel)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [uid, phone, hashCode(code, phone), now, now + TTL_MS, via]
-  );
-  // Only the newest code counts.
-  await run(
-    "UPDATE phone_call_codes SET expires_at = LEAST(expires_at, $3) WHERE user_id = $1 AND id <> $2 AND used_at = 0",
-    [uid, row.id, now]
-  );
-  try {
-    const exec = via === "whatsapp"
-      ? await sendWhatsApp({ to: phone, code })
-      : await dial({ to: phone, code, userName, honorific });
-    await run("UPDATE phone_call_codes SET exec_id = $2 WHERE id = $1", [row.id, String(exec || "")]);
-  } catch (e) {
-    console.warn(`call-code: ${via} failed for user ${uid}:`, e.message);
-    await run("UPDATE phone_call_codes SET expires_at = $2 WHERE id = $1", [row.id, now]);
-    throw new CallCodeError(via === "whatsapp"
-      ? "Unable to send the code on WhatsApp. Please check that this number uses WhatsApp, then try again."
-      : "Unable to place the call. Please try again in a minute.", 502);
+  let lastError = null;
+  for (const via of order) {
+    if ((await countSince("channel = $1 AND created_at > $2", [via, now - DAY])) >= capFor(via)) {
+      lastError = new CallCodeError("Phone verification is temporarily at capacity. Please try again later.", 503);
+      continue;
+    }
+    // Count the attempt BEFORE sending, so a failing provider still uses up
+    // the allowance (nobody can loop on errors to message a number).
+    const row = await one(
+      `INSERT INTO phone_call_codes (user_id, phone, code_hash, created_at, expires_at, channel)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [uid, phone, hashCode(code, phone), now, now + TTL_MS, via]
+    );
+    // Only the newest code counts.
+    await run(
+      "UPDATE phone_call_codes SET expires_at = LEAST(expires_at, $3) WHERE user_id = $1 AND id <> $2 AND used_at = 0",
+      [uid, row.id, now]
+    );
+    try {
+      const exec = via === "whatsapp" ? await sendWhatsApp({ to: phone, code })
+        : via === "sms" ? await sendSms({ to: phone, code })
+        : await dial({ to: phone, code, userName, honorific });
+      await run("UPDATE phone_call_codes SET exec_id = $2 WHERE id = $1", [row.id, String(exec || "")]);
+      return { expiresAt: now + TTL_MS, channel: via };
+    } catch (e) {
+      console.warn(`call-code: ${via} failed for user ${uid}:`, e.message);
+      await run("UPDATE phone_call_codes SET expires_at = $2 WHERE id = $1", [row.id, now]);
+      lastError = new CallCodeError(via === "whatsapp"
+        ? "Unable to send the code on WhatsApp. Please check that this number uses WhatsApp, then try again."
+        : via === "sms" ? "Unable to send the code by SMS. Please try again in a minute."
+        : "Unable to place the call. Please try again in a minute.", 502);
+    }
   }
-  return { expiresAt: now + TTL_MS, channel: via };
+  throw lastError;
 }
 
+function capFor(via) {
+  return via === "whatsapp" ? LIMITS.globalDayWhatsapp : via === "sms" ? LIMITS.globalDaySms : LIMITS.globalDay;
+}
+
+/**
+ * Sends the code by SMS through MSG91's Flow API (an Indian provider: the
+ * sender id and the message template are DLT-registered, as Indian rules
+ * require). The template's variable carries the code. Injectable for tests.
+ *
+ * Env: MSG91_AUTH_KEY, MSG91_OTP_TEMPLATE_ID (the Flow template's id),
+ * MSG91_OTP_VAR (the template's variable name, default "otp").
+ */
+async function sendMsg91({ to, code }) {
+  const c = smsCfg();
+  const r = await fetch("https://control.msg91.com/api/v5/flow", {
+    method: "POST",
+    headers: { authkey: c.key, "Content-Type": "application/json", accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      template_id: c.template,
+      short_url: "0",
+      recipients: [{ mobiles: String(to).replace(/^\+/, ""), [c.variable]: code }],
+    }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || (j.type && j.type !== "success")) throw new Error(`msg91 ${r.status} ${String(j.message || "").slice(0, 80)}`.trim());
+  return String(j.message || j.request_id || "");
+}
+let sendSms = sendMsg91;
 /**
  * Sends the code as a WhatsApp authentication template (Meta Cloud API).
  * The template's body carries the code and its copy-code / one-tap button
@@ -326,8 +389,9 @@ async function prune(now = Date.now()) {
 const USER_TABLES = [["phone_call_codes", "user_id"]];
 
 module.exports = {
-  migrate, configured, channel, start, check, prune, taskFor, spoken, callable, newCode,
+  migrate, configured, channel, channels, start, check, prune, taskFor, spoken, callable, newCode,
   CallCodeError, USER_TABLES, LIMITS, TTL_MS, MAX_TRIES,
   _setDial: (fn) => { dial = fn || placeBolnaCall; },
   _setWhatsApp: (fn) => { sendWhatsApp = fn || sendWhatsAppCloud; },
+  _setSms: (fn) => { sendSms = fn || sendMsg91; },
 };

@@ -22,12 +22,13 @@ came from. Read this page first, then the document for your task.
 3. Name a Grievance Officer and give the registered company address (privacy policy, DPDP Act).
 4. Production settings before a public launch: `ALLOW_DEV_PHONE_VERIFY=false`; set an OpenAI project budget.
 5. WhatsApp verification codes: set up the WhatsApp Business account and template ([OWNER_ACTIONS.md](OWNER_ACTIONS.md#whatsapp-verification-codes)).
+   Then the SMS backup: DLT registration and MSG91 ([OWNER_ACTIONS.md](OWNER_ACTIONS.md#sms-verification-codes-backup-for-numbers-not-on-whatsapp)).
 6. Choose the website domain; complete the Amazon Associates and Cuelinks sign-ups ([AFFILIATE_PROGRAMS.md](AFFILIATE_PROGRAMS.md)).
 7. Gmail read access: start Google's OAuth verification, or remove Gmail reading from the Play build.
 8. Approve hosting spend for Stage 2 of [SCALING_PLAN.md](SCALING_PLAN.md).
 
 **Engineering, in order:**
-1. ~~Phone verification without voice calls~~ *(done 2026-12-03: codes by WhatsApp; needs the owner's WhatsApp setup, see OWNER_ACTIONS.md)*. Optional SMS fallback for people without WhatsApp.
+1. ~~Phone verification without voice calls~~ *(done 2026-12-03: codes by WhatsApp; needs the owner's WhatsApp setup, see OWNER_ACTIONS.md)*. SMS backup through MSG91 built 2026-12-04 (needs DLT registration, see OWNER_ACTIONS.md).
 2. A capacity gate: a waitlist with invites when the system is full.
 3. Morning briefs and date reminders selected in SQL, not user by user; reminder calls on their own timer.
 4. Shared state out of process memory (voice sessions, call results, rate limits) so more than one server can run.
