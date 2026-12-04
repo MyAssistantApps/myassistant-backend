@@ -1,0 +1,42 @@
+# MyAssistant docs: start here
+
+The decisions, research and plans behind MyAssistant, kept in the repository
+so that any person or AI session can pick up the work without the chat it
+came from. Read this page first, then the document for your task.
+
+| Document | What it answers |
+|---|---|
+| [LAUNCH_READINESS.md](LAUNCH_READINESS.md) | What the December 2026 audits checked, what was fixed, what Google Play still needs, and the open items before a public launch. |
+| [SCALING_PLAN.md](SCALING_PLAN.md) | How many users the system holds today (measured), what breaks first under a sudden rush, and the staged plan to 10 lakh users. |
+| [GROWTH_STRATEGY.md](GROWTH_STRATEGY.md) | Market, positioning, pricing, unit economics, the 90-day launch plan and the revenue streams to prioritise. |
+| [AFFILIATE_PROGRAMS.md](AFFILIATE_PROGRAMS.md) | Amazon Associates India and Cuelinks: rules, commission, cashback, payouts, and the setup steps. |
+| [OWNER_ACTIONS.md](OWNER_ACTIONS.md) | Everything only the owner can do: sign-ups, keys, store and compliance steps. |
+| [RIDES.md](RIDES.md) | Cabs, food, groceries and parcels: providers and how they plug in. |
+
+## The next things to do (keep this list current)
+
+**Owner (needs the company's identity, accounts or money):**
+1. Release `owner/launch-ready` (both repos) to production.
+2. Google Play Console: create the six one-time products and a service account for purchase checks ([LAUNCH_READINESS.md](LAUNCH_READINESS.md#google-play-billing)).
+3. Name a Grievance Officer and give the registered company address (privacy policy, DPDP Act).
+4. Production settings before a public launch: `ALLOW_DEV_PHONE_VERIFY=false`; set an OpenAI project budget.
+5. Choose the website domain; complete the Amazon Associates and Cuelinks sign-ups ([AFFILIATE_PROGRAMS.md](AFFILIATE_PROGRAMS.md)).
+6. Gmail read access: start Google's OAuth verification, or remove Gmail reading from the Play build.
+7. Approve hosting spend for Stage 2 of [SCALING_PLAN.md](SCALING_PLAN.md).
+
+**Engineering, in order:**
+1. Phone verification by SMS or carrier check first, voice call as fallback (the voice-call cap blocks sign-ups at scale).
+2. A capacity gate: a waitlist with invites when the system is full.
+3. Morning briefs and date reminders selected in SQL, not user by user; reminder calls on their own timer.
+4. Shared state out of process memory (voice sessions, call results, rate limits) so more than one server can run.
+5. Files in object storage (Cloudflare R2 or S3) and off-server backups.
+6. Paywall at the moment of need; low-credit and trial-ending notifications.
+7. Win-back notification after 3 and 7 quiet days; Play in-app review prompt after a success.
+8. Sign-in screen in the user's language.
+
+## House rules for these docs
+- The repository is **public**. Never write keys, passwords, personal data,
+  or step-by-step ways to abuse the service here.
+- Date every decision (YYYY-MM-DD) and say who made it.
+- When something is done, move it from "next" to the document's history,
+  rather than deleting it.

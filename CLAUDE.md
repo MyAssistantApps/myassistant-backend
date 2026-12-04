@@ -90,6 +90,10 @@ the secrets from Bitwarden and runs the backend and the app.
 
 # Project guide (for Claude and the team)
 
+**Plans, research and the current to-do list live in `docs/` — start at
+`docs/README.md`** (launch readiness, scaling plan, growth strategy,
+affiliate programmes, owner actions). Update it when you finish an item.
+
 What MyAssistant is: a voice-first personal assistant app (Flutter) with a
 Node/Express + Postgres backend. Users name their own assistant — never
 hardcode a name (it was once "Hari"; that is the client's old name, not the

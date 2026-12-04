@@ -1,5 +1,8 @@
 # Owner actions: what only you can do
 
+> Start at [docs/README.md](README.md): the current list of next steps for the
+> owner and the team, and the launch, scaling, growth and affiliate plans.
+
 Written 2026-11-21. Everything the code needs from outside lives here: the
 company sign-ups, the settings to fill in on the server, and the store and
 compliance steps. Each item says what to do, what to send, and what to give
