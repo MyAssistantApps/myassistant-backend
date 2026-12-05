@@ -162,6 +162,8 @@ router.get("/thread/:phone", async (req, res) => {
       `UPDATE agent_messages SET status='read' WHERE id = ANY($1::bigint[])`,
       [unreadIds]
     ).catch(() => {});
+    // An urgent message read here is seen: no second ring (2026-12-05).
+    await require("../connect/urgent").ack(uid, { messageIds: unreadIds }).catch(() => 0);
   }
 
   // WHAT THIS PERSON HAS CLEARED OR HIDDEN. Their own copy of a
@@ -350,6 +352,22 @@ router.post("/send", async (req, res) => {
   );
   if (!recipient) {
     return res.status(404).json({ error: "This person is not yet registered on the app." });
+  }
+  // SEND AS URGENT (owner, 2026-12-05): two rings with a chime, five
+  // minutes apart, until they open it (connect/urgent.js).
+  if (req.body?.urgent === true) {
+    const u = await require("../connect/urgent").sendUrgent({
+      fromId: uid, to: { id: recipient.id, phone_number: them }, text,
+    });
+    if (!u.ok) {
+      return res.status(409).json({
+        error: `You can send ${u.perDay} urgent messages a day to this person. Please send it as a normal message or call them.`,
+      });
+    }
+    return res.json({
+      ok: true,
+      item: { id: u.messageId, mine: true, text: `[URGENT] ${text}`, at: Date.now(), auto: false, documentId: null, urgent: true },
+    });
   }
   const row = await one(
     `INSERT INTO agent_messages (from_user_id, to_phone_number, message, created_at)

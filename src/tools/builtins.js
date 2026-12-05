@@ -7252,6 +7252,13 @@ function registerBuiltins() {
       properties: {
         contact_name: { type: "string", description: "Who to send it to (e.g. mom, wife)" },
         message: { type: "string", description: "The message to deliver" },
+        urgent: {
+          type: "boolean",
+          description:
+            "true ONLY when the user says it is urgent or an emergency ('send an " +
+            "urgent message to…', 'tell X it's urgent'). Their phone then rings " +
+            "with an alert, and once more after 5 minutes if unopened.",
+        },
         confirmed: {
           type: "boolean",
           description:
@@ -7380,6 +7387,26 @@ function registerBuiltins() {
           speak:
             `${args.contact_name} isn't on the app, so I'm sending it to them ` +
             `as a text message instead.`,
+        };
+      }
+
+      // URGENT (owner, 2026-12-05): their phone rings with a chime and a
+      // lock-screen alert, once more after 5 minutes if unopened.
+      if (args.urgent === true || args.urgent === "true") {
+        const u = await require("../connect/urgent").sendUrgent({
+          fromId: ctx.userId, to: { id: appUser.id, phone_number: toPhone }, text: args.message,
+        });
+        if (!u.ok) {
+          return {
+            ok: false,
+            error: "urgent_limit",
+            data: { hint: `Urgent alerts to one person are limited to ${u.perDay} a day. Offer to send it as a normal message or to call them.` },
+          };
+        }
+        return {
+          ok: true,
+          data: { delivered: true, urgent: true, rang: u.rang },
+          speak: `I have sent it to ${args.contact_name} as urgent. Their phone will ring with an alert.`,
         };
       }
 

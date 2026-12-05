@@ -5,3 +5,5 @@
 # New findings still fail CI. Add a line here only after the same review.
 # ROTATE: real key, removed from source, still in history (src/services/tools/astrology.js)
 0dec36de0b12c6bb44a3f42779fe219c4319fee6:src/services/tools/astrology.js:generic-api-key:9
+# Made-up test values, not keys (reviewed 2026-12-05): the readiness test sets fake admin and publish keys.
+40b56279942e807aef4f4145c5cf9a4658a764f3:scripts/readiness-test.js:generic-api-key:256

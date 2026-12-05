@@ -312,14 +312,14 @@ async function test(name, fn) {
     const names = require("../src/ai/liveTools").liveNames(registry.list(), { must: [] });
     assert.ok(names.includes("hand_to_manager"));
   });
-  await test("the Manager's voice is the other gender to the assistant's, never the same voice", () => {
+  await test("the Manager always speaks in a male voice, never the assistant's own", () => {
     const { byId } = require("../src/ai/liveVoices");
-    assert.strictEqual(byId(esc.managerVoice({ voice: "marin" })).gender, "male");
-    assert.strictEqual(byId(esc.managerVoice({ voice: "cedar" })).gender, "female");
-    assert.strictEqual(byId(esc.managerVoice({ voice: "", gender: "female" })).gender, "male");
-    assert.strictEqual(byId(esc.managerVoice({})).gender, "male", "an unknown assistant voice is treated as hers");
-    assert.notStrictEqual(esc.managerVoice({ voice: "ash" }), "ash");
-    assert.notStrictEqual(esc.managerVoice({ voice: "sage" }), "sage");
+    for (const a of [{ voice: "marin" }, { voice: "cedar" }, { voice: "ash" }, { voice: "echo" },
+      { voice: "sage" }, { voice: "", gender: "female" }, { voice: "", gender: "male" }, {}]) {
+      const v = esc.managerVoice(a);
+      assert.strictEqual(byId(v).gender, "male", `${JSON.stringify(a)} -> ${v}`);
+      assert.notStrictEqual(v, a.voice, "never the assistant's own voice");
+    }
   });
   await test("his answer comes from the strong model, over a fresh search", async () => {
     const seen = {};

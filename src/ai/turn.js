@@ -184,6 +184,8 @@ async function recordTurn(uid, body) {
     require("../db").run(
       `UPDATE agent_messages SET status = 'read' WHERE id = ANY($1::bigint[])`, [ids]
     ).catch((e) => console.error("ai: could not retire messages:", e.message));
+    // Heard aloud is seen: an urgent one rings no more (2026-12-05).
+    require("../connect/urgent").ack(uid, { messageIds: ids }).catch(() => 0);
   }
 
   t.recorded = { reply, corrected, ...(cut ? { cutOff: true } : {}) };

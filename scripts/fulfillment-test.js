@@ -572,7 +572,7 @@ test("talking over her: only on a measured check", () => {
   assert.match(mic, /detector\.feed\(/, "through the measured check, nothing else");
   const check = fs.readFileSync(APP_ROOT + "/lib/services/audio/barge_in.dart", "utf8");
   assert.match(check, /double get coupling/, "the leak is measured, not guessed");
-  assert.match(check, /this\.holdMs = 380/, "a word, not a cough");
+  assert.match(check, /this\.holdMs = 480/, "a word, not a cough");
 });
 
 
