@@ -72,7 +72,9 @@ async function claim() {
       WHERE id = (
         SELECT id FROM jobs
          WHERE status='pending' AND run_after <= $1
-         ORDER BY id
+         -- A reminder call must not wait behind research, video or
+         -- document indexing (2026-12-03).
+         ORDER BY (kind IN ('reminder_call','agent_call_retry')) DESC, id
          FOR UPDATE SKIP LOCKED
          LIMIT 1
       )

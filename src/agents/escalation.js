@@ -39,15 +39,13 @@ function offered({ mode, build } = {}) {
 }
 
 /**
- * The Manager's voice: the other gender to the assistant's, so the change
- * is heard at the first word. Never the assistant's own voice.
+ * The Manager's voice: always a man's (owner, 2026-12-05), and never the
+ * assistant's own voice, so the change is heard at the first word even
+ * when the user chose a male voice for the assistant.
  */
 function managerVoice(assistant = {}) {
-  const { byId } = require("../ai/liveVoices");
   const own = String(assistant.voice || "").trim().toLowerCase();
-  const known = byId(own);
-  const gender = (known && known.gender) || String(assistant.gender || "").toLowerCase();
-  const pick = gender === "male" ? ["sage", "coral"] : ["ash", "echo"];
+  const pick = ["ash", "echo"];
   return pick.find((v) => v !== own) || pick[0];
 }
 

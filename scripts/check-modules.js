@@ -4,14 +4,17 @@
  * list in ci.yml went stale twice (src/live/proxy, src/services/intents
  * were deleted and CI stayed red for days).
  *
- * Skipped: src/server.js (starts listening) and src/routes/admin_panel/
- * (browser code served to the admin page).
+ * Skipped: src/server.js (starts listening), and browser code served as
+ * files: src/routes/admin_panel/ (the admin page) and src/site/public/
+ * (the website).
  */
 const fs = require("fs");
 const path = require("path");
 
 const root = path.join(__dirname, "..", "src");
-const skip = (rel) => rel === "server.js" || rel.startsWith(`routes${path.sep}admin_panel${path.sep}`);
+const skip = (rel) => rel === "server.js"
+  || rel.startsWith(`routes${path.sep}admin_panel${path.sep}`)
+  || rel.startsWith(`site${path.sep}public${path.sep}`);
 const bad = [];
 let n = 0;
 (function walk(dir) {

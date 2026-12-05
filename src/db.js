@@ -31,7 +31,7 @@ if (!process.env.DATABASE_URL) {
 const stmtTimeout = Number(process.env.PG_STATEMENT_TIMEOUT_MS) || 0;
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  max: Number(process.env.PG_POOL_SIZE || 10),
+  max: Number(process.env.PG_POOL_SIZE || 20),
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS) || 10_000,
   idle_in_transaction_session_timeout: Number(process.env.PG_IDLE_TX_TIMEOUT_MS) || 60_000,

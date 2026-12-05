@@ -582,6 +582,7 @@ publicRouter.get("/sitemap.xml", async (req, res) => {
     const base = baseUrl(req);
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${require("../site/routes").PAGES.concat(["/legal/privacy", "/legal/terms"]).map((p) => `  <url><loc>${esc(`${base}${p}`)}</loc></url>`).join("\n")}
 ${rows.map((r) => `  <url><loc>${esc(`${base}/p/${r.slug}`)}</loc><lastmod>${new Date(Number(r.updated_at)).toISOString().slice(0, 10)}</lastmod></url>`).join("\n")}
 </urlset>`;
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
@@ -594,7 +595,8 @@ ${rows.map((r) => `  <url><loc>${esc(`${base}/p/${r.slug}`)}</loc><lastmod>${new
 
 publicRouter.get("/robots.txt", (req, res) => {
   res.type("text/plain").send(
-    `User-agent: *\nAllow: /p/\nAllow: /legal/\nDisallow: /\n\nSitemap: ${baseUrl(req)}/sitemap.xml\n`
+    "User-agent: *\nAllow: /$\nAllow: /about\nAllow: /contact\nAllow: /img/\nAllow: /site.css\nAllow: /site.js\n" +
+    `Allow: /p/\nAllow: /legal/\nDisallow: /\n\nSitemap: ${baseUrl(req)}/sitemap.xml\n`
   );
 });
 

@@ -82,6 +82,9 @@ async function atest(name, fn) {
     let ran = false;
     fresh.register(after, async () => { ran = true; });
     try {
+      // Delayed jobs left by earlier suites (urgent re-pings, 5 min) fall due
+      // in a long run and would be claimed first; start from an empty queue.
+      await db.query(`DELETE FROM jobs WHERE status = 'pending'`);
       await fresh.enqueue(kind, {}, {});
       await fresh.enqueue(after, {}, {});
       const t0 = Date.now();

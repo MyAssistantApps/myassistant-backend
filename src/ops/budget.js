@@ -11,10 +11,19 @@
  *  call()) and refuses it when today's (UTC) metered spend is over:
  *    SPEND_DAILY_USD_GLOBAL   whole server            (default 40, 0 = off)
  *    SPEND_DAILY_USD_USER     one signed-in user      (default 3,  0 = off)
+ *    SPEND_DAILY_USD_UNVERIFIED  a user whose phone is not verified yet
+ *                             (default 0.5): fresh e-mail sign-ups cost
+ *                             nothing to make, so 14 of them could otherwise
+ *                             spend the whole global cap (audit 2026-12-03)
  *  and refuses a NEW realtime voice session past
- *    REALTIME_DAILY_SESSIONS_USER                     (default 150, 0 = off)
- *  — those sessions are billed to the phone's connection, so the meter sees
- *  them only as a count.
+ *    REALTIME_DAILY_SESSIONS_USER    one user         (default 60, 0 = off)
+ *    REALTIME_DAILY_SESSIONS_GLOBAL  whole server     (default 1500, 0 = off)
+ *  The session runs on the phone's own connection but is paid for by OUR
+ *  key, so each one is metered at an estimate (REALTIME_SESSION_USD, see
+ *  ops/spend.js) that counts against the user's dollar cap (security audit
+ *  2026-12-03: at $0 a script could mint unlimited sessions). The global
+ *  dollar sum leaves the estimate out (it is bounded by the session count),
+ *  so the dollar cap keeps meaning what it meant.
  *
  *  The sums are cached for CACHE_MS so a voice turn never waits on them;
  *  spend that lands inside that window can overshoot a cap by one window's
@@ -53,7 +62,9 @@ function num(name, dflt) {
 const limits = () => ({
   global: num("SPEND_DAILY_USD_GLOBAL", 40),
   user: num("SPEND_DAILY_USD_USER", 3),
-  sessions: num("REALTIME_DAILY_SESSIONS_USER", 150),
+  unverified: num("SPEND_DAILY_USD_UNVERIFIED", 0.5),
+  sessions: num("REALTIME_DAILY_SESSIONS_USER", 60),
+  sessionsGlobal: num("REALTIME_DAILY_SESSIONS_GLOBAL", 1500),
 });
 
 function dayStart(now = Date.now()) {
@@ -79,9 +90,16 @@ function db() {
 }
 
 async function globalSpend(now) {
+  return (await globalTotals(now)).usd;
+}
+
+async function globalTotals(now) {
   return cached("g", now, async (day) => {
-    const r = await db().one(`SELECT COALESCE(SUM(cost_usd),0)::float AS usd FROM ai_spend WHERE at >= $1`, [day]);
-    return Number(r && r.usd) || 0;
+    const r = await db().one(
+      `SELECT COALESCE(SUM(cost_usd) FILTER (WHERE feature <> 'voice_session'),0)::float AS usd,
+              COUNT(*) FILTER (WHERE feature = 'voice_session')::int AS sessions
+         FROM ai_spend WHERE at >= $1`, [day]);
+    return { usd: Number(r && r.usd) || 0, sessions: Number(r && r.sessions) || 0 };
   });
 }
 
@@ -89,11 +107,18 @@ async function userSpend(uid, now) {
   return cached(`u${uid}`, now, async (day) => {
     const r = await db().one(
       `SELECT COALESCE(SUM(cost_usd),0)::float AS usd,
-              COUNT(*) FILTER (WHERE feature = 'voice_session')::int AS sessions
+              COUNT(*) FILTER (WHERE feature = 'voice_session')::int AS sessions,
+              (SELECT phone_verified_at IS NOT NULL FROM users WHERE id = $1) AS verified
          FROM ai_spend WHERE user_id = $1 AND at >= $2`,
       [uid, day]
     );
-    return { usd: Number(r && r.usd) || 0, sessions: Number(r && r.sessions) || 0 };
+    return {
+      usd: Number(r && r.usd) || 0,
+      sessions: Number(r && r.sessions) || 0,
+      // Unknown (an old stub, a missing row) counts as verified: the cap is
+      // a brake on fresh sign-ups, never a lock on a real account.
+      verified: !r || r.verified !== false,
+    };
   });
 }
 
@@ -127,18 +152,23 @@ function maybeAlert(spent, cap, now) {
  */
 async function check({ path = "", userId, now = Date.now() } = {}) {
   const lim = limits();
-  if (!lim.global && !lim.user && !lim.sessions) return;
+  if (!lim.global && !lim.user && !lim.sessions && !lim.sessionsGlobal) return;
+  const realtime = String(path).startsWith("/realtime");
   const uid = userId === undefined ? require("./spend").currentUser() : userId;
   try {
-    if (lim.global) {
-      const g = await globalSpend(now);
-      maybeAlert(g, lim.global, now);
-      if (g >= lim.global) throw new BudgetError("global");
+    if (lim.global || (realtime && lim.sessionsGlobal)) {
+      const g = await globalTotals(now);
+      if (lim.global) {
+        maybeAlert(g.usd, lim.global, now);
+        if (g.usd >= lim.global) throw new BudgetError("global");
+      }
+      if (realtime && lim.sessionsGlobal && g.sessions >= lim.sessionsGlobal) throw new BudgetError("realtime");
     }
     if (uid && (lim.user || lim.sessions)) {
       const u = await userSpend(uid, now);
-      if (lim.user && u.usd >= lim.user) throw new BudgetError("user");
-      if (lim.sessions && String(path).startsWith("/realtime") && u.sessions >= lim.sessions) {
+      const cap = !u.verified && lim.unverified ? Math.min(lim.unverified, lim.user || Infinity) : lim.user;
+      if (cap && u.usd >= cap) throw new BudgetError("user");
+      if (lim.sessions && realtime && u.sessions >= lim.sessions) {
         throw new BudgetError("realtime");
       }
     }

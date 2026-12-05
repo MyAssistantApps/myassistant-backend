@@ -398,12 +398,15 @@ async function test(name, fn) {
     assert.match(no.speak, /does not use MyAssistant/);
   });
 
-  console.log("\nurgent alerts escalate until seen");
-  await test("the ping schedule: once, 5 min later twice, then every 20 s", async () => {
+  console.log("\nurgent alerts: two rings, five minutes apart (owner, 2026-12-05)");
+  await test("the schedule: ring, 5 minutes, ring, 5 minutes, close", async () => {
     const u = require("../src/connect/urgent");
-    assert.deepStrictEqual([1, 2, 3, 4, 5].map(u.gapAfter), [300_000, 15_000, 60_000, 20_000, 20_000]);
+    assert.deepStrictEqual([1, 2].map(u.gapAfter), [300_000, 300_000]);
+    assert.strictEqual(u.MAX_PINGS, 2);
+    const src = require("fs").readFileSync(require.resolve("../src/connect/urgent"), "utf8");
+    assert.match(src, /tag: `urgent-\$\{alert\.id\}-\$\{n\}`/, "each ring its own banner, or the second is silent");
   });
-  await test("an urgent alert pings once and queues the next ping in 5 minutes", async () => {
+  await test("an urgent alert rings once and queues the second ring in 5 minutes", async () => {
     const u = require("../src/connect/urgent");
     await u.migrate();
     await db.run(`DELETE FROM agent_messages WHERE message LIKE '[URGENT]%'`);
@@ -414,37 +417,61 @@ async function test(name, fn) {
     assert.ok(a && a.message_id, "alert recorded with its message");
     assert.strictEqual(a.pings, 1);
     const job = await db.one(`SELECT * FROM jobs WHERE kind=$1 AND (payload->>'id')::bigint=$2`, [u.JOB, a.id]);
-    assert.ok(job, "next ping queued");
+    assert.ok(job, "second ring queued");
     assert.strictEqual(Number(job.payload.n), 2);
     const wait = Number(job.run_after) - Number(job.created_at);
     assert.ok(wait >= 299_000 && wait <= 301_000, `waits 5 min (${wait})`);
   });
-  await test("unseen: the job pings again and queues the next, until acknowledged", async () => {
+  await test("unseen: exactly one more ring, then it closes without ringing", async () => {
     const u = require("../src/connect/urgent");
     const a = await db.one(`SELECT * FROM connect_urgent WHERE user_id=$1 ORDER BY id DESC LIMIT 1`, [alan]);
     await u.onJob({ id: a.id, n: 2 });
+    assert.strictEqual((await db.one(`SELECT pings FROM connect_urgent WHERE id=$1`, [a.id])).pings, 2);
+    const close = await db.one(
+      `SELECT * FROM jobs WHERE kind=$1 AND (payload->>'id')::bigint=$2 AND (payload->>'n')::int=3`, [u.JOB, a.id]);
+    assert.ok(close, "the closing step is queued");
     await u.onJob({ id: a.id, n: 3 });
-    await u.onJob({ id: a.id, n: 4 });
-    assert.strictEqual((await db.one(`SELECT pings FROM connect_urgent WHERE id=$1`, [a.id])).pings, 4);
-    // Reading the message in the inbox is seeing it.
-    assert.strictEqual(await u.ack(alan, { messageIds: [a.message_id] }), 1);
-    await u.onJob({ id: a.id, n: 5 });
-    const after = await db.one(`SELECT pings, acked_at FROM connect_urgent WHERE id=$1`, [a.id]);
-    assert.strictEqual(after.pings, 4, "no ping after it was seen");
-    assert.ok(after.acked_at);
-    assert.strictEqual(await u.ack(alan, { id: a.id }), 0, "acknowledged once only");
+    const end = await db.one(`SELECT pings, ended_at FROM connect_urgent WHERE id=$1`, [a.id]);
+    assert.strictEqual(end.pings, 2, "never a third ring");
+    assert.ok(end.ended_at, "closed after the second ring");
+    const after = await db.one(
+      `SELECT COUNT(*)::int AS n FROM jobs WHERE kind=$1 AND (payload->>'id')::bigint=$2 AND (payload->>'n')::int>3`, [u.JOB, a.id]);
+    assert.strictEqual(after.n, 0, "nothing more is queued");
   });
-  await test("only the host can acknowledge, and an old alert stops by itself", async () => {
+  await test("seen before 5 minutes: no second ring", async () => {
     const u = require("../src/connect/urgent");
     await db.run(`DELETE FROM agent_messages WHERE message LIKE '[URGENT]%'`);
     await svc.runGuestTool(me, alan, "urgent_ping", { what_happened: "Call me" });
     const a = await db.one(`SELECT * FROM connect_urgent WHERE user_id=$1 ORDER BY id DESC LIMIT 1`, [alan]);
     assert.strictEqual(await u.ack(me, { id: a.id }), 0, "the caller cannot silence it");
-    await db.run(`UPDATE connect_urgent SET created_at = $2 WHERE id=$1`, [a.id, Date.now() - 61 * 60_000]);
-    await u.onJob({ id: a.id, n: 9 });
-    const end = await db.one(`SELECT pings, ended_at FROM connect_urgent WHERE id=$1`, [a.id]);
-    assert.ok(end.ended_at, "ended after the hour");
-    assert.strictEqual(end.pings, 1);
+    assert.strictEqual(await u.ack(alan, { messageIds: [a.message_id] }), 1, "reading it is seeing it");
+    await u.onJob({ id: a.id, n: 2 });
+    assert.strictEqual((await db.one(`SELECT pings FROM connect_urgent WHERE id=$1`, [a.id])).pings, 1);
+    assert.strictEqual(await u.ack(alan, { id: a.id }), 0, "acknowledged once only");
+  });
+  await test("an ordinary message can be sent as urgent, at most 3 a day to one person", async () => {
+    const u = require("../src/connect/urgent");
+    await db.run(`DELETE FROM agent_messages WHERE message LIKE '[URGENT]%'`);
+    const to = await db.one(`SELECT id, phone_number FROM users WHERE id=$1`, [alan]);
+    for (let i = 0; i < 3; i++) {
+      const r = await u.sendUrgent({ fromId: me, to, text: `Please call me ${i}` });
+      assert.ok(r.ok && r.messageId, JSON.stringify(r));
+      const a = await db.one(`SELECT * FROM connect_urgent WHERE message_id=$1`, [r.messageId]);
+      assert.ok(a, "the rings started");
+      const m = await db.one(`SELECT message FROM agent_messages WHERE id=$1`, [r.messageId]);
+      assert.match(m.message, /^\[URGENT\] Please call me/);
+    }
+    const four = await u.sendUrgent({ fromId: me, to, text: "Again" });
+    assert.strictEqual(four.ok, false);
+    assert.ok(four.limited);
+  });
+  await test("the chat thread and the voice readout both count as seen", () => {
+    const fs = require("fs");
+    const chat = fs.readFileSync(require.resolve("../src/routes/chat"), "utf8");
+    assert.match(chat, /urgent"\)\.ack\(uid, \{ messageIds: unreadIds \}\)/);
+    assert.match(chat, /req\.body\?\.urgent === true/, "the chat screen can send as urgent");
+    const turn = fs.readFileSync(require.resolve("../src/ai/turn"), "utf8");
+    assert.match(turn, /urgent"\)\.ack\(uid, \{ messageIds: ids \}\)/);
   });
 
   console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);

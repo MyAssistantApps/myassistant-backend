@@ -26,11 +26,12 @@ const PRIVATE_KEEP = { days: 7, turns: 100 };
 
 /** Read at call time, so a test (or a configmap change) takes effect. */
 function policy() {
-  // Default ON (2026-10-01, owner: pre-release internal testers, record every
-  // conversation for the admin panel, no consent prompt). Set
-  // HELP_IMPROVE_DEFAULT=ask to go back to asking before any public release.
-  return String(process.env.HELP_IMPROVE_DEFAULT || "on").trim().toLowerCase() === "ask"
-    ? "ask" : "on";
+  // Default ASK for the public release (2026-12-03): the DPDP Act wants
+  // consent by a clear affirmative action, so nobody's conversations are
+  // reviewable until they switch it on (You -> Privacy). The internal-testing
+  // default was "on" (2026-10-01); HELP_IMPROVE_DEFAULT=on restores it.
+  return String(process.env.HELP_IMPROVE_DEFAULT || "ask").trim().toLowerCase() === "on"
+    ? "on" : "ask";
 }
 
 function functionSql() {

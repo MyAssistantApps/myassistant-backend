@@ -3,6 +3,8 @@
  *   GET  /wallet            plan, credits in each pot, what things cost,
  *                           plans and packs on sale, recent activity
  *   POST /wallet/buy {sku}  start a recharge: returns the page to pay on
+ *   POST /wallet/play {productId, purchaseToken}  a Google Play purchase:
+ *                           checked with Google, credited once (play.js)
  *   POST /wallet/invite {code}  a new person enters a friend's invite code
  *   POST /wallet/trial      start the Professional plan's free trial
  */
@@ -34,6 +36,20 @@ router.post("/buy", async (req, res) => {
     if (e instanceof service.BuyError) return res.status(e.status).json({ error: e.message, code: e.code });
     console.error("wallet: buy failed:", e.message);
     res.status(500).json({ error: "Unable to start the recharge. Please try again." });
+  }
+});
+
+router.post("/play", async (req, res) => {
+  const uid = me(req);
+  if (!uid) return res.status(401).json({ error: "sign in required" });
+  const play = require("./play");
+  try {
+    const r = await play.redeem(uid, req.body || {});
+    res.json({ ok: true, credited: r.credited, repeat: r.repeat, name: r.item.name, wallet: await service.summary(uid) });
+  } catch (e) {
+    if (e instanceof play.PlayError) return res.status(e.status).json({ error: e.message, code: e.code });
+    console.error("wallet: play purchase failed:", e.message);
+    res.status(500).json({ error: "The purchase could not be confirmed. Please try again." });
   }
 });
 

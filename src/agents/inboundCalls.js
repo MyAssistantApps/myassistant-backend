@@ -127,7 +127,7 @@ async function leaveMessage({ contact_number, message, caller_name } = {}) {
     }
   }
   if (!userId) {
-    console.log(`inbound: message from an unknown caller …${ten.slice(-4)} kept for the admin: ${text.slice(0, 120)}`);
+    console.log(`inbound: message from an unknown caller …${ten.slice(-4)} kept for the admin (${String(text || "").length} chars)`);
     return { ok: true, saved: "admin" };
   }
   const label = fromUser ? "Your Note by Phone" : `${who || `…${ten.slice(-4)}`} Called Back`;

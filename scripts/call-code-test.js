@@ -87,6 +87,8 @@ const lastCode = () => calls[calls.length - 1].code;
   });
 
   await test("only the newest code counts", async () => {
+    // A fresh hour for A: the earlier tests used its hourly allowance.
+    await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [A]);
     await cc.start(A, PHONE);
     const old = lastCode();
     await cc.start(A, PHONE);
@@ -210,6 +212,95 @@ const lastCode = () => calls[calls.length - 1].code;
     await db.run("DELETE FROM phone_call_codes WHERE user_id = ANY($1::int[])", [[A, B]]).catch(() => {});
     await db.run("DELETE FROM users WHERE id = ANY($1::int[])", [[A, B]]).catch(() => {});
   }
+  console.log("\ncodes by WhatsApp");
+  {
+    const C = await mk("Meera");
+    const WA_PHONE = "+919845099999";
+    const sent = [];
+    cc._setWhatsApp(async (m) => { sent.push(m); return `wamid-${sent.length}`; });
+    const env = (set) => {
+      for (const k of ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "PHONE_VERIFY_CALL", "MSG91_AUTH_KEY", "MSG91_OTP_TEMPLATE_ID"]) delete process.env[k];
+      Object.assign(process.env, set);
+    };
+    try {
+      await test("without WhatsApp set up, the code is still read out by the caller", () => {
+        env({});
+        assert.strictEqual(cc.channel(), "call");
+      });
+
+      await test("with WhatsApp set up, codes go by WhatsApp and nobody is phoned", async () => {
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123" });
+        assert.strictEqual(cc.channel(), "whatsapp");
+        const before = calls.length;
+        const r = await cc.start(C, WA_PHONE);
+        assert.strictEqual(r.channel, "whatsapp");
+        assert.strictEqual(calls.length, before, "no voice call");
+        assert.strictEqual(sent.length, 1);
+        assert.strictEqual(sent[0].to, WA_PHONE);
+        assert.match(sent[0].code, /^\d{6}$/);
+        const row = await db.one("SELECT channel, code_hash FROM phone_call_codes WHERE user_id = $1 ORDER BY id DESC LIMIT 1", [C]);
+        assert.strictEqual(row.channel, "whatsapp");
+        assert.ok(!row.code_hash.includes(sent[0].code), "only a hash is stored");
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, sent[0].code), { ok: true });
+      });
+
+      await test("the voice call can be kept beside WhatsApp, or switched off entirely", () => {
+        env({ PHONE_VERIFY_CALL: "off" });
+        assert.strictEqual(cc.channel(), "", "nothing set up: no way to send a code");
+        assert.strictEqual(cc.configured(), false);
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123", PHONE_VERIFY_CALL: "off" });
+        assert.strictEqual(cc.channel(), "whatsapp");
+      });
+
+      await test("a failed WhatsApp send says so plainly and leaves no live code", async () => {
+        env({ WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123" });
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        cc._setWhatsApp(async () => { throw new Error("whatsapp 400 131026"); });
+        await assert.rejects(cc.start(C, WA_PHONE), /uses WhatsApp/);
+        const live = await db.one("SELECT COUNT(*)::int AS n FROM phone_call_codes WHERE user_id = $1 AND expires_at > $2", [C, Date.now()]);
+        assert.strictEqual(live.n, 0);
+      });
+
+      const texts = [];
+      cc._setSms(async (m) => { texts.push(m); return `sms-${texts.length}`; });
+      const ALL = { WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "123", MSG91_AUTH_KEY: "k", MSG91_OTP_TEMPLATE_ID: "tpl" };
+
+      await test("with SMS set up too, WhatsApp comes first and SMS is offered as well", () => {
+        env(ALL);
+        assert.deepStrictEqual(cc.channels(), ["whatsapp", "sms"]);
+        env({ MSG91_AUTH_KEY: "k", MSG91_OTP_TEMPLATE_ID: "tpl" });
+        assert.deepStrictEqual(cc.channels(), ["sms"], "SMS alone replaces the voice call");
+      });
+
+      await test("a number not on WhatsApp gets the same kind of code by SMS, by itself", async () => {
+        env(ALL);
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        cc._setWhatsApp(async () => { throw new Error("whatsapp 400 131026"); });
+        const r = await cc.start(C, WA_PHONE);
+        assert.strictEqual(r.channel, "sms");
+        assert.strictEqual(texts.length, 1);
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, texts[0].code), { ok: true });
+        cc._setWhatsApp(async (m) => { sent.push(m); return "w"; });
+      });
+
+      await test("the person can ask for SMS instead of WhatsApp", async () => {
+        env(ALL);
+        await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]);
+        const before = sent.length;
+        const r = await cc.start(C, WA_PHONE, { via: "sms" });
+        assert.strictEqual(r.channel, "sms");
+        assert.strictEqual(sent.length, before, "no WhatsApp message");
+        await assert.rejects(cc.start(C, WA_PHONE, { via: "call" }), /not available/);
+      });
+    } finally {
+      env({});
+      cc._setSms(null);
+      cc._setWhatsApp(null);
+      await db.run("DELETE FROM phone_call_codes WHERE user_id = $1", [C]).catch(() => {});
+      await db.run("DELETE FROM users WHERE id = $1", [C]).catch(() => {});
+    }
+  }
+
   console.log(`\n${passed} passed`);
   process.exit(process.exitCode || 0);
 })();

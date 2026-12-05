@@ -13,7 +13,7 @@
  *   OPENAI_SMART_MODEL      gpt-4.1          documents, when asked for
  *   OPENAI_STT_MODEL        gpt-4o-transcribe
  *   OPENAI_TTS_MODEL        gpt-4o-mini-tts  (voice OPENAI_TTS_VOICE, default shimmer)
- *   OPENAI_IMAGE_MODEL      gpt-image-1.5    make AND edit pictures
+ *   OPENAI_IMAGE_MODEL      gpt-image-2      make AND edit pictures
  *   OPENAI_REALTIME_MODEL   gpt-realtime-2.1 the phone's fast voice (reasoning OPENAI_RT_REASONING, low)
  *   OPENAI_EMBED_MODEL      text-embedding-3-small (memory/embeddings.js)
  *
@@ -36,6 +36,31 @@ function env(name, fallback) {
   return v && /^[a-z0-9.:_-]+$/i.test(v) ? v : fallback;
 }
 const REASONS_BY_DEFAULT = /^gpt-(5|6|7)/i;
+// THE IMAGE MODEL THAT EXISTS. OpenAI retires picture models (gpt-image-1,
+// then gpt-image-1.5 on this account), and the server's .env still names
+// the old one. When OpenAI answers that a configured model does not exist,
+// pictures move to IMAGE_FALLBACK for the life of the process, with one log
+// line, instead of failing every time.
+const IMAGE_FALLBACK = "gpt-image-2";
+const goneImageModels = new Set();
+function imageModelNow(configured) {
+  return goneImageModels.has(configured) ? IMAGE_FALLBACK : configured;
+}
+function imageModelGone(e) {
+  return e && e.status === 400 && /does not exist|model_not_found/i.test(`${e.message} ${e.body}`);
+}
+async function withImageModel(pick, run) {
+  const model = pick();
+  try {
+    return await run(model);
+  } catch (e) {
+    if (!imageModelGone(e) || model === IMAGE_FALLBACK) throw e;
+    goneImageModels.add(model);
+    console.warn(`openai image: ${model} no longer exists; using ${IMAGE_FALLBACK}`);
+    return run(IMAGE_FALLBACK);
+  }
+}
+
 const models = {
   // gpt-5.4-nano for the brain since 2026-10-06 (the owner: "switch chat to
   // a cheaper model"): $0.20 / $1.25 per 1M tokens against gpt-4.1's
@@ -55,9 +80,11 @@ const models = {
   // model 'gpt-image-1' does not exist", so every picture fell through to
   // the keyless provider, which now answers 402 — no picture was made at
   // all, on live and on dev (39 failures in one morning's log).
-  image: () => env("OPENAI_IMAGE_MODEL", "gpt-image-1.5"),
-  // Edits on a model measured for it (2026-10-02: gpt-image-1.5, ~25 s).
-  imageEdit: () => env("OPENAI_IMAGE_EDIT_MODEL", env("OPENAI_IMAGE_MODEL", "gpt-image-1.5")),
+  // gpt-image-2 (2026-12-03): the account no longer has gpt-image-1.5 either
+  // ("does not exist", every quote card and poster failed on live). A
+  // configured model that is gone falls back to IMAGE_FALLBACK by itself.
+  image: () => imageModelNow(env("OPENAI_IMAGE_MODEL", IMAGE_FALLBACK)),
+  imageEdit: () => imageModelNow(env("OPENAI_IMAGE_EDIT_MODEL", env("OPENAI_IMAGE_MODEL", IMAGE_FALLBACK))),
   // gpt-realtime-2.1, never -mini (2026-10-06, production): -mini refuses
   // parallel_tool_calls with tools, so every Realtime session failed (502).
   realtime: () => env("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
@@ -153,6 +180,61 @@ function mediaPart(mime, data, filename) {
  * The simple shape the router's generateReply takes:
  * [{ role: "user"|"assistant"|"system", content, images?: [{mime,data,filename?}] }]
  */
+/**
+ * PROMPT CACHING (2026-12-03). OpenAI bills a repeated request prefix at a
+ * fraction of the price and answers it faster, but only up to the first
+ * byte that differs. Measured on this account: the request is laid out as
+ * system prompt, then tools, then messages. Our system prompt ended with
+ * what changes every turn (the clock, memories, unread messages, THIS TURN
+ * notes), so the tools and the whole conversation after it were never
+ * cached.
+ *
+ * The prompt builders put TURN_MARK between what stays the same and what
+ * changes. Here the part after the mark leaves the system prompt and goes
+ * in as a system message just before the newest user message: the stable
+ * rules, the tools and the earlier conversation now form a prefix that
+ * repeats from turn to turn. A prompt without the mark is sent as before.
+ */
+const TURN_MARK = "\n\n=== THIS TURN'S CONTEXT ===\n";
+const MARK_TEXT = TURN_MARK.trim();
+
+function splitSystem(system) {
+  const s = String(system || "");
+  const i = s.indexOf(MARK_TEXT);
+  if (i < 0) return { stable: s, turn: "" };
+  return { stable: s.slice(0, i).trimEnd(), turn: s.slice(i + MARK_TEXT.length).trim() };
+}
+
+/** The prompt as one text, for paths that take a single instruction. */
+function joinSystem(system) {
+  const { stable, turn } = splitSystem(system);
+  return turn ? `${stable}\n\n${turn}` : stable;
+}
+
+/** Moves the turn's context next to the newest user message. */
+function placeTurnContext(out, system) {
+  const { stable, turn } = splitSystem(system);
+  if (!turn) return out;
+  if (out.length && out[0].role === "system") out[0] = { role: "system", content: stable };
+  let at = out.length;
+  for (let k = out.length - 1; k > 0; k--) {
+    if (out[k].role === "user") { at = k; break; }
+  }
+  out.splice(at, 0, { role: "system", content: turn });
+  return out;
+}
+
+/** A stable, anonymous cache key per user: one person's turns share a prefix. */
+function cacheKeyFor(userId) {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return undefined;
+  return "u" + require("crypto").createHash("sha256").update(`myassistant:${uid}`).digest("hex").slice(0, 20);
+}
+
+function currentUserId() {
+  try { return require("../../ops/spend").currentUser(); } catch (_) { return undefined; }
+}
+
 function fromSimple(system, messages) {
   const out = [];
   if (system) out.push({ role: "system", content: String(system) });
@@ -259,13 +341,14 @@ function toTools(declarations) {
  */
 async function chat({
   messages, contents, system, model, json = false, schema = null, declarations = [],
-  temperature, maxTokens, timeoutMs = TIMEOUT_MS, stream = false, onDelta = () => {},
+  temperature, maxTokens, timeoutMs = TIMEOUT_MS, stream = false, onDelta = () => {}, cacheKey,
 } = {}) {
   const started = Date.now();
   const m = model || models.chat();
   const body = {
     model: m,
-    messages: contents ? fromContents(system, contents) : fromSimple(system, messages),
+    messages: placeTurnContext(contents ? fromContents(system, contents) : fromSimple(system, messages), system),
+    ...((cacheKey || cacheKeyFor(currentUserId())) ? { prompt_cache_key: cacheKey || cacheKeyFor(currentUserId()) } : {}),
     ...(declarations.length ? { tools: toTools(declarations) } : {}),
     // GPT-5 and later reason by default; Chat Completions refuses function
     // tools with reasoning on some (gpt-6-luna), and a reply waits on it.
@@ -519,30 +602,39 @@ function imageSize(width, height) {
 
 /** A picture from words. Returns { buffer, mime: "image/png" }. */
 async function imageGenerate(prompt, { width, height, quality = env("OPENAI_IMAGE_QUALITY", "high"), timeoutMs = 90_000 } = {}) {
-  const j = await call("/images/generations", {
-    body: { model: models.image(), prompt: String(prompt).slice(0, 4000), n: 1, size: imageSize(width, height), quality, output_format: "png" },
+  const j = await withImageModel(models.image, (model) => call("/images/generations", {
+    body: { model, prompt: String(prompt).slice(0, 4000), n: 1, size: imageSize(width, height), quality, output_format: "png" },
     timeoutMs,
-  });
+  }));
   return fromImageResponse(j);
 }
 
 /** A picture changed as instructed, keeping what the instruction keeps. images: [{buffer, mime}] */
 async function imageEdit(prompt, images, { width, height, quality = env("OPENAI_IMAGE_QUALITY", "high"), inputFidelity = "", timeoutMs = 120_000 } = {}) {
+  const j = await withImageModel(models.imageEdit, (model) => call("/images/edits", {
+    form: editForm(model, prompt, images, { width, height, quality, inputFidelity }), timeoutMs,
+  }));
+  return fromImageResponse(j);
+}
+
+function editForm(model, prompt, images, { width, height, quality, inputFidelity }) {
   const form = new FormData();
-  form.append("model", models.imageEdit());
+  form.append("model", model);
   form.append("prompt", String(prompt).slice(0, 4000));
   form.append("n", "1");
   form.append("size", imageSize(width, height));
   form.append("quality", quality);
   // "high" keeps faces and fine detail of the FIRST image much closer to
-  // the original (gpt-image-1 only; costs extra input tokens).
-  if (inputFidelity === "high" || inputFidelity === "low") form.append("input_fidelity", inputFidelity);
+  // the original. Only the gpt-image-1 family takes it: gpt-image-2 refuses
+  // the whole request with 400 (measured 2026-12-03).
+  if ((inputFidelity === "high" || inputFidelity === "low") && /^gpt-image-1/.test(model)) {
+    form.append("input_fidelity", inputFidelity);
+  }
   (images || []).slice(0, 4).forEach((im, i) => {
     const mime = /png/i.test(im.mime || "") ? "image/png" : /webp/i.test(im.mime || "") ? "image/webp" : "image/jpeg";
     form.append("image[]", new Blob([im.buffer], { type: mime }), `image-${i}.${mime.split("/")[1]}`);
   });
-  const j = await call("/images/edits", { form, timeoutMs });
-  return fromImageResponse(j);
+  return form;
 }
 
 function fromImageResponse(j) {
@@ -594,7 +686,8 @@ async function realtimeClientSecret({ voice, instructions = "", tools = [], mode
     body: {
       session: {
         type: "realtime", model: m,
-        ...(instructions ? { instructions: String(instructions).slice(0, 60_000) } : {}),
+        // One instruction text: the realtime session has no turn layout.
+        ...(instructions ? { instructions: joinSystem(instructions).slice(0, 60_000) } : {}),
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
@@ -729,5 +822,5 @@ module.exports = {
   ready, key, models, VOICES, OpenAIError, isBusy, busy: () => Date.now() < busyUntil,
   chat, transcribe, speak, speakStream, imageGenerate, imageEdit, realtimeClientSecret, ACCENT, webSearch, plausibleTranscript,
   // for tests
-  fromSimple, fromContents, toTools, wavWrap, imageSize,
+  fromSimple, fromContents, toTools, wavWrap, imageSize, TURN_MARK, splitSystem, joinSystem, placeTurnContext, cacheKeyFor,
 };

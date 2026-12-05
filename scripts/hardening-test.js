@@ -59,12 +59,12 @@ const post = (url, body, headers = {}) =>
   realFetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body || {}) });
 
 /** A db.one stub that answers ai_spend sums. */
-function spendDb({ global = 0, user = 0, sessions = 0, fail = false } = {}) {
+function spendDb({ global = 0, user = 0, sessions = 0, globalSessions = 0, fail = false } = {}) {
   return {
     one: async (sql) => {
       if (fail) throw new Error("connection refused");
       if (/user_id = \$1/.test(sql)) return { usd: user, sessions };
-      return { usd: global };
+      return { usd: global, sessions: globalSessions };
     },
   };
 }
@@ -113,6 +113,43 @@ function spendDb({ global = 0, user = 0, sessions = 0, fail = false } = {}) {
         await budget.check({ path: "/chat/completions", userId: 3 }); // other features unaffected
       });
     } finally { restore(); }
+  });
+
+  await atest("an account without a verified phone has a much smaller daily cap", async () => {
+    budget._reset();
+    const restore = stubDb({ one: async (sql) => (/user_id = \$1/.test(sql) ? { usd: 0.6, sessions: 0, verified: false } : { usd: 1, sessions: 0 }) });
+    try {
+      await assert.rejects(budget.check({ path: "/chat/completions", userId: 11 }), (e) => e.scope === "user");
+    } finally { restore(); }
+    budget._reset();
+    const back = stubDb({ one: async (sql) => (/user_id = \$1/.test(sql) ? { usd: 0.6, sessions: 0, verified: true } : { usd: 1, sessions: 0 }) });
+    try { await budget.check({ path: "/chat/completions", userId: 11 }); } finally { back(); }
+  });
+
+  await atest("realtime sessions also have a whole-server daily count", async () => {
+    budget._reset();
+    const restore = stubDb(spendDb({ globalSessions: 1500 }));
+    try {
+      await withEnv({ REALTIME_DAILY_SESSIONS_GLOBAL: 1500 }, async () => {
+        await assert.rejects(budget.check({ path: "/realtime/client_secrets", userId: 4 }), (e) => e.scope === "realtime");
+        budget._reset();
+        await budget.check({ path: "/chat/completions", userId: 4 }); // text is unaffected
+      });
+    } finally { restore(); }
+  });
+
+  await atest("a voice session is metered at an estimate, not $0", async () => {
+    const spend = require("../src/ops/spend");
+    const seen = [];
+    // record() is called internally; watch the ai_spend insert instead.
+    const restore = stubDb({ run: async (_sql, args) => { seen.push(args); }, query: async () => [], one: async () => null });
+    try {
+      spend.openai("/realtime/client_secrets", {}, {}, { userId: 5 });
+      await new Promise((r) => setTimeout(r, 20));
+    } finally { restore(); }
+    const row = seen.find((a) => Array.isArray(a) && a.includes("voice_session"));
+    assert.ok(row, "no voice_session row recorded");
+    assert.ok(row.some((v) => typeof v === "number" && v > 0 && v < 1), "estimate not recorded");
   });
 
   await atest("a database outage fails OPEN (availability), not closed", async () => {
@@ -368,11 +405,41 @@ function spendDb({ global = 0, user = 0, sessions = 0, fail = false } = {}) {
     const before = [process.env.OPENAI_IMAGE_MODEL, process.env.OPENAI_IMAGE_EDIT_MODEL];
     delete process.env.OPENAI_IMAGE_MODEL; delete process.env.OPENAI_IMAGE_EDIT_MODEL;
     try {
-      assert.strictEqual(openai.models.image(), "gpt-image-1.5");
-      assert.strictEqual(openai.models.imageEdit(), "gpt-image-1.5");
+      assert.strictEqual(openai.models.image(), "gpt-image-2");
+      assert.strictEqual(openai.models.imageEdit(), "gpt-image-2");
     } finally {
       if (before[0] !== undefined) process.env.OPENAI_IMAGE_MODEL = before[0];
       if (before[1] !== undefined) process.env.OPENAI_IMAGE_EDIT_MODEL = before[1];
+    }
+  });
+
+  await atest("a configured picture model that no longer exists falls back by itself", async () => {
+    const openai = require("../src/services/ai/openai");
+    budget._reset();
+    const restoreDb = stubDb({ ...spendDb({}), run: async () => {} });
+    const saved = { fetch: global.fetch, model: process.env.OPENAI_IMAGE_MODEL, key: process.env.OPENAI_API_KEY };
+    process.env.OPENAI_IMAGE_MODEL = "gpt-image-retired";
+    process.env.OPENAI_API_KEY = process.env.OPENAI_API_KEY || "sk-test";
+    const asked = [];
+    global.fetch = async (url, init) => {
+      if (!String(url).includes("/images/generations")) return saved.fetch(url, init);
+      const model = JSON.parse(init.body).model;
+      asked.push(model);
+      if (model === "gpt-image-retired") {
+        return new Response(JSON.stringify({ error: { message: "The model 'gpt-image-retired' does not exist.", code: "invalid_value" } }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("png").toString("base64") }] }), { status: 200 });
+    };
+    try {
+      const img = await openai.imageGenerate("a circle");
+      assert.strictEqual(img.buffer.toString(), "png");
+      assert.deepStrictEqual(asked, ["gpt-image-retired", "gpt-image-2"]);
+      assert.strictEqual(openai.models.image(), "gpt-image-2", "remembered for later pictures");
+    } finally {
+      global.fetch = saved.fetch;
+      restoreDb();
+      if (saved.model === undefined) delete process.env.OPENAI_IMAGE_MODEL; else process.env.OPENAI_IMAGE_MODEL = saved.model;
+      if (saved.key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved.key;
     }
   });
 

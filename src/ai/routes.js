@@ -130,7 +130,38 @@ router.post("/turn-audio", turnAudioUpload.fields([{ name: "user", maxCount: 1 }
  * in, Gemini's response shape out, OpenAI behind it. `stream: true` in
  * the body makes it server-sent events, one chunk per `data:` line.
  */
-router.post("/generate", express.json({ limit: "25mb" }), async (req, res) => {
+// The phone's model never needs a provider's own error text (it can carry
+// key fragments and org ids, security audit 2026-12-03): a sentence it can
+// show, or the generic one. safeErrors.middleware misses the nested shape.
+function safeMessage(e, status) {
+  const { looksInternal, generic } = require("../infra/safeErrors");
+  const msg = String((e && e.message) || e || "").slice(0, 200);
+  return !msg || looksInternal(msg) || /api key|sk-|org-|proj_|openai/i.test(msg) ? generic(status) : msg;
+}
+
+// At most GENERATE_INFLIGHT requests per user at once (security audit
+// 2026-12-03): the body may be 25 MB (whole PDFs), and many large bodies in
+// parallel could push the shared 3.8 GB server into swap.
+const GENERATE_INFLIGHT = 4;
+const inflight = new Map(); // uid -> count
+router.post("/generate", (req, res, next) => {
+  const uid = Number(req.user && req.user.sub) || 0;
+  const n = inflight.get(uid) || 0;
+  if (uid && n >= GENERATE_INFLIGHT) {
+    return res.status(429).json({ error: { message: "Please wait for the previous answer to finish." } });
+  }
+  inflight.set(uid, n + 1);
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    const left = (inflight.get(uid) || 1) - 1;
+    if (left > 0) inflight.set(uid, left); else inflight.delete(uid);
+  };
+  res.on("finish", release);
+  res.on("close", release);
+  next();
+}, express.json({ limit: "25mb" }), async (req, res) => {
   const uid = userOf(req, res);
   if (!uid) return;
   const body = req.body || {};
@@ -142,7 +173,8 @@ router.post("/generate", express.json({ limit: "25mb" }), async (req, res) => {
       return res.json(last || { candidates: [] });
     } catch (e) {
       console.warn("ai/generate failed:", e.message);
-      return res.status(e.status === 429 ? 429 : 502).json({ error: { message: String(e.message || e).slice(0, 200) } });
+      const status = e.status === 429 ? 429 : e.status === 402 ? 402 : 502;
+      return res.status(status).json({ error: { message: safeMessage(e, status) } });
     }
   }
   res.setHeader("Content-Type", "text/event-stream");
@@ -154,7 +186,7 @@ router.post("/generate", express.json({ limit: "25mb" }), async (req, res) => {
     await proxy.generate(body, { stream: true, userId: uid, emit: send });
   } catch (e) {
     console.warn("ai/generate stream failed:", e.message);
-    send({ error: { message: String(e.message || e).slice(0, 200), status: e.status || 0 } });
+    send({ error: { message: safeMessage(e, e.status || 502), status: e.status || 0 } });
   }
   res.write("data: [DONE]\n\n");
   res.end();
@@ -180,7 +212,7 @@ router.post("/draft", express.json({ limit: "2mb" }), async (req, res) => {
     await require("./draft").streamDraft(body, (t) => send({ t }));
   } catch (e) {
     console.warn("ai/draft failed:", e.message);
-    send({ error: { message: String(e.message || e).slice(0, 200), status: e.status || 0 } });
+    send({ error: { message: safeMessage(e, e.status || 502), status: e.status || 0 } });
   }
   res.write("data: [DONE]\n\n");
   res.end();
@@ -243,7 +275,7 @@ router.post("/realtime/secret", async (req, res) => {
     });
     res.json({ value: out.value, expiresAt: out.expiresAt, model: out.model });
   } catch (e) {
-    res.status(502).json({ error: String(e.message || e).slice(0, 200) });
+    res.status(e.status === 402 ? 402 : 502).json({ error: safeMessage(e, e.status === 402 ? 402 : 502) });
   }
 });
 

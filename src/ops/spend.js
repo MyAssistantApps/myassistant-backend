@@ -47,6 +47,7 @@ const TOKEN_PRICES = {
   "gpt-4o": [2.50, 1.25, 10.00],
   "gpt-image-1-mini": [2.00, 0.20, 8.00],
   "gpt-image-1": [5.00, 1.25, 40.00],
+  "gpt-image-2": [5.00, 1.25, 40.00], // assumed equal to gpt-image-1 until measured
   "text-embedding-3-small": [0.02, 0.02, 0],
   "text-embedding-3-large": [0.13, 0.13, 0],
   "gpt-realtime": [4.00, 0.40, 16.00],
@@ -202,7 +203,11 @@ function openai(path, body, data, { userId } = {}) {
       units = Array.isArray(data && data.data) ? data.data.length : 1;
     } else if (feature === "voice_session") {
       units = 1;
-      cost = 0; // the conversation itself is billed to the phone's session
+      // Billed to OUR key while the phone talks to OpenAI directly; the
+      // minutes are not reported back, so a session is metered at an
+      // estimate (a few minutes of gpt-realtime audio) for the caps.
+      cost = Number(process.env.REALTIME_SESSION_USD) >= 0 && process.env.REALTIME_SESSION_USD !== undefined
+        ? Number(process.env.REALTIME_SESSION_USD) : 0.1;
     }
     if (!usage && !units && feature !== "voice_session") return;
     record({ userId, feature, model, tokens, units, cost });

@@ -385,7 +385,7 @@ const wxTool = require("./services/tools/weather");
 // the area the phone is in. Location from the query or the X-Geo headers
 // every app request carries; the name is looked up once a day per ~1 km
 // and never holds the card up for more than 2.5 s.
-const wxPlaces = new Map(); // "12.97,77.59" → { ts, name }
+const wxPlaces = new (require("./infra/boundedMap").BoundedMap)(5000); // "12.97,77.59" → { ts, name }
 app.get("/tools/weather/forecast", appAuth, async (req, res) => {
   let lat = parseFloat(req.query.lat);
   let lng = parseFloat(req.query.lng);
@@ -515,6 +515,8 @@ app.use("/stocks", appAuth, require("./routes/stocks"));
 app.use("/admin-panel", require("./routes/admin_web"));
 // Public legal pages — the Play Store listing links to /legal/privacy.
 app.use("/legal", require("./routes/legal"));
+// Public website: /, /about, /contact and their assets (src/site).
+app.use(require("./site/routes").router);
 
 // PUBLIC LISTINGS (2026-11-14) — doctors, advocates and businesses publish
 // a page others find nearby in the app and on Google: /p/<slug>, plus
@@ -758,8 +760,9 @@ require("./db")
           ]);
           process.exit(0);
         });
-        // Don't let a hung socket hold the process open indefinitely.
-        setTimeout(() => process.exit(0), 5000).unref();
+        // Don't let a hung socket hold the process open indefinitely, but
+        // give in-flight turns most of compose's 20 s stop_grace_period.
+        setTimeout(() => process.exit(0), 18000).unref();
       });
     }
   })

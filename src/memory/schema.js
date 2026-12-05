@@ -203,6 +203,9 @@ async function migrate(exec) {
       created_at      BIGINT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_agent_messages_phone ON agent_messages(to_phone_number, status);
+    -- /chat/thread, /chat/threads and clear filter on the sender; without
+    -- this every poll scanned the whole table (2026-12-03).
+    CREATE INDEX IF NOT EXISTS idx_agent_messages_from ON agent_messages(from_user_id, to_phone_number, id DESC);
     -- A message can carry a document: the recipient's own copy
     -- (document_id) and the sender's original (from_document_id), so each
     -- side's chat renders the thumbnail from a file it owns.

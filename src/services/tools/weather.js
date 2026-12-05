@@ -5,7 +5,7 @@
  * weather card (GET /tools/weather/forecast). 10-minute in-memory cache.
  */
 const TIMEOUT = 8000;
-const cache = new Map(); // key → { ts, data }
+const cache = new (require("../../infra/boundedMap").BoundedMap)(5000); // key → { ts, data }
 const TTL = 10 * 60 * 1000;
 
 const WMO = {
