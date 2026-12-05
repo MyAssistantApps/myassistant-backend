@@ -158,10 +158,12 @@ async function test(name, fn) {
   await db.init();
   await store.migrate();
   const tag = String(Date.now()).slice(-7);
+  // A counter, not a random suffix: two users drew the same number now and then.
+  let seq = 10;
   const mkUser = async (name, { verified = true } = {}) => Number((await db.one(
     `INSERT INTO users (email, name, phone_number, phone_verified_at, persona, profession, created_at)
      VALUES ($1,$2,$3,$4,'professional','',$5) RETURNING id`,
-    [`cb-${tag}-${name}@example.test`, name, `+9198${tag}${String(Math.floor(Math.random() * 90) + 10)}`,
+    [`cb-${tag}-${name}@example.test`, name, `+9198${tag}${seq++}`,
       verified ? Date.now() : null, Date.now()])).id);
   const ON = { CASHBACK: "on", CASHBACK_SANDBOX: "on", CASHBACK_HOOK_SECRET: "s".repeat(40) };
   const click = async (userId, merchant = "myntra") => {
