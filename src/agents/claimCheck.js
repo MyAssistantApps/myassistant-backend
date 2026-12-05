@@ -269,6 +269,12 @@ const FAMILIES = [
       /\b(created|made|prepared|generated|built|drafted|put together|written up|drawn up|ready|done)\b[^.]{0,40}\b(pdf|document|report|letter|deck|presentation|slides?|powerpoint|word file|spreadsheet|sheet|excel|workbook|invoice|proposal|resume|cv|file|image|picture|poster|(?<!\b(?:business|visiting|id|identity|credit|debit|atm|aadhaar|aadhar|pan|ration|voter|sim|sd|memory|news|report|smart|contact)\s)card|photo|video)\b|\b(your|the)\b\s+\b(pdf|deck|presentation|slides?|powerpoint|spreadsheet|report|document|file|image|video|poster|card)\b[^.]{0,20}\b(is|'s)\s+(ready|done|saved|in your documents)\b/i,
     // बना दिया…, ತಯಾರಿಸ…/ಮಾಡಿದೆ…, உருவாக்க…, తయారు చేస…, ഉണ്ടാക്കി…
     claimIntl: /(बना\s*(दिया|दी|लिया)|तैयार\s*(कर|है)|ತಯಾರಿಸ|ಮಾಡಿ\s*(ದೆ|ಕೊಟ್ಟ)|ಸಿದ್ಧ|உருவாக்க|தயாரித்த|తయారు\s*చేస|సిద్ధం|ഉണ്ടാക്കി|തയ്യാറാക്കി)/,
+    // …AND THE THING MADE MUST BE NAMED (2026-12-05), as the English
+    // pattern requires. "Made"/"ready" alone are everyday words: a
+    // Malayalam recipe ("…ചേർത്ത് ഉണ്ടാക്കി…") was rewritten into "I
+    // couldn't create that file" on live. A file, document, picture or
+    // video, in the script or as the borrowed English word.
+    objectIntl: /(pdf|document|file|report|letter|deck|presentation|slides?|spreadsheet|excel|invoice|resume|image|picture|photo|poster|card|video|डॉक्यूमेंट|डॉक्युमेंट|दस्तावेज़?|फ़ाइल|फाइल|रिपोर्ट|पत्र|चित्र|तस्वीर|फ़ोटो|फोटो|इमेज|पोस्टर|कार्ड|वीडियो|प्रेजेंटेशन|इनवॉइस|ಡಾಕ್ಯುಮೆಂಟ್|ದಾಖಲೆ|ಫೈಲ್|ವರದಿ|ಪತ್ರ|ಚಿತ್ರ|ಫೋಟೋ|ಇಮೇಜ್|ಪೋಸ್ಟರ್|ಕಾರ್ಡ್|ವೀಡಿಯೊ|ವಿಡಿಯೋ|ஆவண|கோப்பு|ஃபைல்|அறிக்கை|கடிதம்|படம்|புகைப்பட|போஸ்டர்|கார்டு|வீடியோ|డాక్యుమెంట్|పత్రం|ఫైల్|నివేదిక|లేఖ|చిత్రం|ఫోటో|పోస్టర్|కార్డ్|వీడియో|ഡോക്യുമെന്റ്|രേഖ|ഫയൽ|റിപ്പോർട്ട്|കത്ത്|ചിത്രം|ഫോട്ടോ|പോസ്റ്റർ|കാർഡ്|വീഡിയോ)/i,
     honest: () => "I couldn't create that file — nothing was saved.",
   },
   {
@@ -401,7 +407,8 @@ function claims(family, sentence) {
   const english = (family.matches ? family.matches(sentence) : family.claim.test(sentence)) &&
     !(family.onlyHistory && family.onlyHistory(sentence));
   return english ||
-    (family.claimIntl ? family.claimIntl.test(sentence) : false);
+    (family.claimIntl ? family.claimIntl.test(sentence) &&
+      (!family.objectIntl || family.objectIntl.test(sentence)) : false);
 }
 
 /** Sentences that are offers, questions or history, not claims. */

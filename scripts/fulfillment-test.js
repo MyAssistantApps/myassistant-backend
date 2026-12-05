@@ -63,6 +63,21 @@ test("android food link targets the Swiggy package with a browser fallback", () 
   assert.strictEqual(l.precision, "search");
 });
 
+test("everyday 'made'/'ready' in Indian languages is not a claim to have made a file (live, 2026-12-05)", () => {
+  const cc = require("../src/agents/claimCheck");
+  // The Malayalam recipe that was rewritten on live.
+  const recipe = "കാശ്മീരി മുളകുപൊടി, മഞ്ഞൾപൊടി, ഉപ്പ്, കുറച്ച് ചുവന്നുള്ളി, ഇഞ്ചി, കുരുമുളക് എന്നിവ ചേർത്ത് മസാല ഉണ്ടാക്കി മീനിൽ പുരട്ടുക.";
+  assert.strictEqual(cc.check(recipe, []).ok, true);
+  assert.strictEqual(cc.check("चाय तैयार है, इसमें अदरक डालें।", []).ok, true);
+  assert.strictEqual(cc.check("ಅನ್ನ ಸಿದ್ಧವಾದ ನಂತರ ಉಪ್ಪು ಹಾಕಿ.", []).ok, true);
+  // Still caught when a file is named and nothing made it.
+  assert.strictEqual(cc.check("നിങ്ങളുടെ PDF ഉണ്ടാക്കി.", []).ok, false);
+  assert.strictEqual(cc.check("मैंने आपकी रिपोर्ट बना दी।", []).ok, false);
+  assert.strictEqual(cc.check("ನಿಮ್ಮ ಪೋಸ್ಟರ್ ತಯಾರಿಸಿದ್ದೇನೆ.", []).ok, false);
+  // And never when the tool ran.
+  assert.strictEqual(cc.check("നിങ്ങളുടെ PDF ഉണ്ടാക്കി.", [{ tool: "create_document", ok: true }]).ok, true);
+});
+
 test("non-android gets the plain https link, no intent wrapper", () => {
   const l = deeplinks.food({ provider: "zomato", dish: "pizza", platform: "ios" });
   assert.ok(l.url.startsWith("https://www.zomato.com/search"));
