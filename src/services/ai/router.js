@@ -15,6 +15,12 @@
  * content shape (the tool loop's), converted inside openai.js. A busy
  * provider (429/503) is retried once on the fallback model; a transient
  * network error is retried once after a short pause.
+ *
+ * THE FREE MODEL (client, 2026-12-05): a request from someone without an
+ * active plan, or out of credits, is answered by Gemini (billing/service.js
+ * usesFreeModel). Only the everyday replies: a caller that names its own
+ * model (the Manager's strong model, research) stays on OpenAI. Any Gemini
+ * failure is answered by OpenAI instead, so nothing the user does breaks.
  */
 
 // The same instructions as every conversation (ai/voicePrompt.js, 2026-10-02);
@@ -42,6 +48,37 @@ function isTransient(e) {
   return e?.name === "TimeoutError" || e?.name === "AbortError" || /timeout|ECONNRESET|EAI_AGAIN|fetch failed/i.test(msg) || /\b5\d\d\b/.test(msg);
 }
 
+/**
+ * "gemini" when this request's user is on the free model, else "openai".
+ * Decided once per request (cached in its ALS store); background work
+ * with no request stays on OpenAI.
+ */
+async function providerFor(explicitModel) {
+  if (explicitModel || !openai.gemini.ready()) return "openai";
+  const spend = require("../../ops/spend");
+  const s = spend.store();
+  const uid = spend.currentUser();
+  if (!s || !uid) return "openai";
+  if (s.freeModel === undefined) {
+    s.freeModel = require("../../billing/service").usesFreeModel(uid).catch(() => false);
+  }
+  return (await s.freeModel) ? "gemini" : "openai";
+}
+
+let geminiFailures = 0;
+/** Runs on Gemini; on any error, logs once in a while and runs on OpenAI. */
+async function viaFree(provider, runGemini, runOpenAI, { started = () => false } = {}) {
+  if (provider !== "gemini") return runOpenAI();
+  try {
+    return await runGemini();
+  } catch (e) {
+    // A stream that already spoke cannot start again elsewhere.
+    if (started()) throw e;
+    if (geminiFailures++ % 20 === 0) console.warn(`gemini: failed (${String(e.message).slice(0, 160)}) — answered by OpenAI`);
+    return runOpenAI();
+  }
+}
+
 /** The second try: once more on the same model after a pause, then the fallback model when busy. */
 async function withRetry(run, { model, noRetry = false } = {}) {
   try {
@@ -66,15 +103,15 @@ async function withRetry(run, { model, noRetry = false } = {}) {
  */
 async function generateReply(messages, opts = {}) {
   const system = opts.system || SYSTEM_PROMPT + (opts.extraSystem || "");
-  const out = await withRetry(
-    (model) => openai.chat({
-      messages, system, model, json: !!opts.json, schema: opts.schema || null,
-      temperature: opts.temperature, maxTokens: opts.maxTokens,
-      timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : TIMEOUT_MS,
-    }),
-    { model: opts.model || null, noRetry: !!opts.noRetry },
-  );
-  return { reply: out.text, provider: "openai", usage: out.usage, model: out.model, ms: out.ms };
+  const args = (model, provider) => ({
+    messages, system, model, provider, json: !!opts.json, schema: opts.schema || null,
+    temperature: opts.temperature, maxTokens: opts.maxTokens,
+    timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : TIMEOUT_MS,
+  });
+  const out = await viaFree(await providerFor(opts.model),
+    () => openai.chat(args(null, "gemini")),
+    () => withRetry((model) => openai.chat(args(model, "openai")), { model: opts.model || null, noRetry: !!opts.noRetry }));
+  return { reply: out.text, provider: out.provider || "openai", usage: out.usage, model: out.model, ms: out.ms };
 }
 
 /** The voice-latency path: text deltas as they are generated. */
@@ -84,12 +121,15 @@ async function* generateReplyStream(messages, opts = {}) {
   let done = false;
   let error = null;
   let wake = () => {};
-  const run = openai.chat({
-    messages, system, model: opts.model || null, json: !!opts.json,
+  let spoke = false;
+  const once = (provider) => openai.chat({
+    messages, system, model: provider === "gemini" ? null : opts.model || null, provider, json: !!opts.json,
     timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 60_000,
     stream: true,
-    onDelta: (d) => { chunks.push(d); wake(); },
-  }).then(() => { done = true; wake(); }, (e) => { error = e; done = true; wake(); });
+    onDelta: (d) => { spoke = true; chunks.push(d); wake(); },
+  });
+  const run = viaFree(await providerFor(opts.model), () => once("gemini"), () => once("openai"), { started: () => spoke })
+    .then(() => { done = true; wake(); }, (e) => { error = e; done = true; wake(); });
   for (;;) {
     if (chunks.length) { yield chunks.shift(); continue; }
     if (done) break;
@@ -101,19 +141,25 @@ async function* generateReplyStream(messages, opts = {}) {
 
 /** The assistant's tool loop, in Gemini's content shape (see openai.fromContents). */
 async function generateWithTools({ contents, system, declarations = [], _model = null, timeoutMs = 0 }) {
-  const out = await withRetry(
-    (model) => openai.chat({ contents, system, model, declarations, timeoutMs: timeoutMs || TIMEOUT_MS }),
-    { model: _model || null },
-  );
-  return { functionCalls: out.functionCalls, text: out.text, textSignature: undefined };
+  const out = await viaFree(await providerFor(_model),
+    () => openai.chat({ contents, system, provider: "gemini", declarations, timeoutMs: timeoutMs || TIMEOUT_MS }),
+    () => withRetry(
+      (model) => openai.chat({ contents, system, model, declarations, timeoutMs: timeoutMs || TIMEOUT_MS }),
+      { model: _model || null },
+    ));
+  return { functionCalls: out.functionCalls, text: out.text, textSignature: undefined, provider: out.provider || "openai" };
 }
 
 async function generateWithToolsStream({ contents, system, declarations = [], onDelta = () => {}, _model = null, timeoutMs = 0 }) {
-  const out = await withRetry(
-    (model) => openai.chat({ contents, system, model, declarations, timeoutMs: timeoutMs || 60_000, stream: true, onDelta }),
-    { model: _model || null },
-  );
-  return { functionCalls: out.functionCalls, text: out.text, textSignature: undefined };
+  let spoke = false;
+  const tell = (d) => { spoke = true; onDelta(d); };
+  const out = await viaFree(await providerFor(_model),
+    () => openai.chat({ contents, system, provider: "gemini", declarations, timeoutMs: timeoutMs || 60_000, stream: true, onDelta: tell }),
+    () => withRetry(
+      (model) => openai.chat({ contents, system, model, declarations, timeoutMs: timeoutMs || 60_000, stream: true, onDelta: tell }),
+      { model: _model || null },
+    ), { started: () => spoke });
+  return { functionCalls: out.functionCalls, text: out.text, textSignature: undefined, provider: out.provider || "openai" };
 }
 
 /**
@@ -139,6 +185,8 @@ async function transcribeAudio(buffer, mimeType, opts = {}) {
 }
 
 module.exports = {
+  providerFor,
+  viaFree,
   generateWithTools,
   generateWithToolsStream,
   envModel,

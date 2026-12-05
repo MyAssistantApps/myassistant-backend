@@ -161,6 +161,37 @@ async function allowed(userId, action) {
   return { ok: true };
 }
 
+/**
+ * THE FREE MODEL (client, 2026-12-05): who is answered by Gemini instead of
+ * OpenAI. FREE_MODEL (env, or billing_settings "free_model"):
+ *   off        nobody (the default)
+ *   unpaid     no active paid plan, or out of credits
+ *   exhausted  only those out of credits
+ * Needs GEMINI_API_KEY. Never throws: any doubt answers OpenAI.
+ */
+const FREE_MODES = new Set(["off", "unpaid", "exhausted"]);
+async function freeModelMode() {
+  const set = (await store.settings()).get("free_model");
+  if (FREE_MODES.has(set)) return set;
+  const env = String(process.env.FREE_MODEL || "off").trim().toLowerCase();
+  return FREE_MODES.has(env) ? env : "off";
+}
+
+async function usesFreeModel(userId) {
+  try {
+    if (!userId || !require("../services/ai/openai").gemini.ready()) return false;
+    const fm = await freeModelMode();
+    if (fm === "off") return false;
+    const b = await balance(userId);
+    const out = b.total < 1;
+    if (fm === "exhausted") return out;
+    return out || !b.plan || b.plan.id === "free";
+  } catch (e) {
+    console.warn("wallet: free-model check failed:", e.message);
+    return false;
+  }
+}
+
 /* ---------------- what the phone shows ---------------- */
 async function summary(userId) {
   const m = await mode();
@@ -302,6 +333,7 @@ async function grant(userId, { plan, credits, days, note }) {
 }
 
 module.exports = {
+  usesFreeModel, freeModelMode,
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
   summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
 };

@@ -31,6 +31,20 @@ function ready() {
   return Boolean(key());
 }
 
+/**
+ * THE FREE MODEL (client, 2026-12-05): people without an active plan, or
+ * out of credits, are answered by Google's Gemini instead of OpenAI.
+ * Gemini speaks OpenAI's Chat Completions shape at GEMINI_BASE_URL, so the
+ * same chat() serves both; only the address, the key and the model change.
+ * Off unless GEMINI_API_KEY is set (and FREE_MODEL turns it on: billing/service.js).
+ */
+const gemini = {
+  base: () => String(process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/$/, ""),
+  key: () => String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || "").trim(),
+  model: () => env("GEMINI_FREE_MODEL", "gemini-2.5-flash-lite"),
+  ready: () => Boolean(String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || "").trim()),
+};
+
 function env(name, fallback) {
   const v = String(process.env[name] || "").trim();
   return v && /^[a-z0-9.:_-]+$/i.test(v) ? v : fallback;
@@ -110,9 +124,10 @@ function isBusy(e) {
   return e && (e.status === 429 || e.status === 503 || e.status === 529);
 }
 
-async function call(path, { body, form, timeoutMs = TIMEOUT_MS, raw = false, headers = {} } = {}) {
-  const k = key();
-  if (!k) throw new OpenAIError("OPENAI_API_KEY is not set", 0, "");
+async function call(path, { body, form, timeoutMs = TIMEOUT_MS, raw = false, headers = {}, provider = "openai" } = {}) {
+  const viaGemini = provider === "gemini";
+  const k = viaGemini ? gemini.key() : key();
+  if (!k) throw new OpenAIError(viaGemini ? "GEMINI_API_KEY is not set" : "OPENAI_API_KEY is not set", 0, "");
   // The spend circuit-breaker (ops/budget.js): today's global and
   // per-user caps, checked before any money is spent.
   await require("../../ops/budget").check({ path });
@@ -125,7 +140,7 @@ async function call(path, { body, form, timeoutMs = TIMEOUT_MS, raw = false, hea
   // ONE RETRY on a connection that never got a response ("fetch failed":
   // the network, not OpenAI); never on an HTTP error, which has an answer.
   const started = Date.now();
-  const send = () => fetch(`${BASE()}${path}`, {
+  const send = () => fetch(`${viaGemini ? gemini.base() : BASE()}${path}`, {
     method: "POST", headers: h, body: payload,
     signal: AbortSignal.timeout(Math.max(1000, timeoutMs - (Date.now() - started))),
   });
@@ -141,8 +156,8 @@ async function call(path, { body, form, timeoutMs = TIMEOUT_MS, raw = false, hea
   }
   if (!r.ok) {
     const text = await r.text().catch(() => "");
-    if (r.status === 429) busyUntil = Date.now() + 15_000;
-    throw new OpenAIError(`openai ${path} ${r.status}: ${text.slice(0, 300) || "(empty body)"}`, r.status, text);
+    if (r.status === 429 && !viaGemini) busyUntil = Date.now() + 15_000;
+    throw new OpenAIError(`${viaGemini ? "gemini" : "openai"} ${path} ${r.status}: ${text.slice(0, 300) || "(empty body)"}`, r.status, text);
   }
   // The spend meter (ops/spend.js): what this call cost, and for whom.
   const sent = body || { model: form && typeof form.get === "function" ? String(form.get("model") || "") : "" };
@@ -342,13 +357,16 @@ function toTools(declarations) {
 async function chat({
   messages, contents, system, model, json = false, schema = null, declarations = [],
   temperature, maxTokens, timeoutMs = TIMEOUT_MS, stream = false, onDelta = () => {}, cacheKey,
+  provider = "openai",
 } = {}) {
   const started = Date.now();
-  const m = model || models.chat();
+  const viaGemini = provider === "gemini";
+  const m = viaGemini ? gemini.model() : (model || models.chat());
   const body = {
     model: m,
     messages: placeTurnContext(contents ? fromContents(system, contents) : fromSimple(system, messages), system),
-    ...((cacheKey || cacheKeyFor(currentUserId())) ? { prompt_cache_key: cacheKey || cacheKeyFor(currentUserId()) } : {}),
+    // OpenAI's cache key; Gemini caches by itself and refuses unknown fields.
+    ...(!viaGemini && (cacheKey || cacheKeyFor(currentUserId())) ? { prompt_cache_key: cacheKey || cacheKeyFor(currentUserId()) } : {}),
     ...(declarations.length ? { tools: toTools(declarations) } : {}),
     // GPT-5 and later reason by default; Chat Completions refuses function
     // tools with reasoning on some (gpt-6-luna), and a reply waits on it.
@@ -363,11 +381,11 @@ async function chat({
     ...(stream ? { stream: true, stream_options: { include_usage: true } } : {}),
   };
   if (!stream) {
-    const data = await call("/chat/completions", { body, timeoutMs });
-    return finish(data, m, started);
+    const data = await call("/chat/completions", { body, timeoutMs, provider });
+    return { ...finish(data, m, started), provider };
   }
-  const r = await call("/chat/completions", { body, timeoutMs, raw: true });
-  return readStream(r, m, started, onDelta);
+  const r = await call("/chat/completions", { body, timeoutMs, raw: true, provider });
+  return { ...(await readStream(r, m, started, onDelta)), provider };
 }
 
 function parseArgs(s) {
@@ -819,7 +837,7 @@ async function webSearch(query, { model, location, timeoutMs = 45_000 } = {}) {
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return String(u); } };
 
 module.exports = {
-  ready, key, models, VOICES, OpenAIError, isBusy, busy: () => Date.now() < busyUntil,
+  ready, key, models, gemini, VOICES, OpenAIError, isBusy, busy: () => Date.now() < busyUntil,
   chat, transcribe, speak, speakStream, imageGenerate, imageEdit, realtimeClientSecret, ACCENT, webSearch, plausibleTranscript,
   // for tests
   fromSimple, fromContents, toTools, wavWrap, imageSize, TURN_MARK, splitSystem, joinSystem, placeTurnContext, cacheKeyFor,

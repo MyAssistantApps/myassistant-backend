@@ -192,13 +192,22 @@ async function generate(body, { stream = false, emit, userId } = {}) {
   const tooling = mode === "NONE" ? [] : declarations;
   const common = { contents, system: sys, json, schema, declarations: tooling, temperature: typeof gen.temperature === "number" ? gen.temperature : undefined, maxTokens: gen.maxOutputTokens || gen.max_output_tokens || undefined, timeoutMs: 60_000 };
 
+  // The free model for people without an active plan (services/ai/router.js);
+  // any Gemini failure is answered by OpenAI before a word has gone out.
+  const router = require("../services/ai/router");
+  const provider = await router.providerFor(null);
   if (!stream) {
-    const out = await openai.chat(common);
+    const out = await router.viaFree(provider,
+      () => openai.chat({ ...common, provider: "gemini" }), () => openai.chat(common));
     emit(chunk(responseParts(out), { finishReason: "STOP", grounding }));
     return;
   }
   const tags = tagFilter();
-  const out = await openai.chat({ ...common, stream: true, onDelta: (d) => { const t = tags.push(d); if (t) emit(chunk([{ text: t }])); } });
+  let spoke = false;
+  const onDelta = (d) => { const t = tags.push(d); if (t) { spoke = true; emit(chunk([{ text: t }])); } };
+  const out = await router.viaFree(provider,
+    () => openai.chat({ ...common, provider: "gemini", stream: true, onDelta }),
+    () => openai.chat({ ...common, stream: true, onDelta }), { started: () => spoke });
   const tail = tags.flush();
   if (tail) emit(chunk([{ text: tail }]));
   const calls = out.functionCalls.map((c) => ({ functionCall: { name: c.name, args: c.args, id: c.id } }));

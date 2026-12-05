@@ -51,6 +51,11 @@ const TOKEN_PRICES = {
   "text-embedding-3-small": [0.02, 0.02, 0],
   "text-embedding-3-large": [0.13, 0.13, 0],
   "gpt-realtime": [4.00, 0.40, 16.00],
+  // The free model (services/ai/openai.js `gemini`), Google's list prices.
+  "gemini-2.5-flash-lite": [0.10, 0.025, 0.40],
+  "gemini-2.5-flash": [0.30, 0.075, 2.50],
+  "gemini-2.0-flash-lite": [0.075, 0.075, 0.30],
+  "gemini-2.0-flash": [0.10, 0.025, 0.40],
 };
 // Flat rates for what is not billed by the token.
 const FLAT = {
@@ -116,6 +121,11 @@ function currentUser() {
   const sub = s && s.req && s.req.user && s.req.user.sub;
   const n = Number(s && s.userId) || Number(sub);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** This request's own scratch space (null outside a request), e.g. the free-model decision. */
+function store() {
+  return als.getStore() || null;
 }
 
 /** Express middleware: remember the request for currentUser(). */
@@ -285,6 +295,7 @@ async function billed(days = 30, { fetchImpl = fetch } = {}) {
 }
 
 module.exports = {
+  store,
   bind, as, currentUser, record, openai, bolna, billed, migrate,
   // for tests
   tokenCost, tokensOf, featureOf, priceOf, isMigrated: () => migrated,
