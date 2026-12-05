@@ -136,6 +136,9 @@ async function forUser(userId) {
       ttsVoice: voice,
       ttsStyle: ttsStyle(),
       ttsLanguage: speechLanguage(profile && profile.user && profile.user.preferred_language),
+      // "device": the phone's own voice speaks (people without a plan;
+      // billing/service.js usesDeviceVoice). Older apps ignore it.
+      ttsEngine: (await require("../billing/service").usesDeviceVoice(uid)) ? "device" : "server",
     },
     routing: { toolWords, freshWords: [NO_GROUNDING], shortcutNames },
     limits: { maxToolRounds: 6 },

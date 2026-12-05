@@ -159,7 +159,7 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       assert.deepStrictEqual(Object.keys(c).sort(), ["limits", "listen", "live", "models", "provider", "routing"]);
       assert.strictEqual(c.provider, "openai", "the phone always talks to our server");
       assert.deepStrictEqual(Object.keys(c.models).sort(),
-        ["cloud", "cloudFallback", "cloudFast", "tts", "ttsLanguage", "ttsStyle", "ttsVoice"]);
+        ["cloud", "cloudFallback", "cloudFast", "tts", "ttsEngine", "ttsLanguage", "ttsStyle", "ttsVoice"]);
       assert.strictEqual(c.models.cloud, openai.models.chat());
       assert.strictEqual(c.models.cloudFast, openai.models.fast());
       assert.strictEqual(c.models.cloudFallback, openai.models.fallback());
@@ -167,6 +167,8 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       assert.strictEqual(c.models.ttsStyle, "warm, friendly and natural");
       assert.strictEqual(c.models.ttsVoice, "marin"); // owner: Marin is the default voice (2c0dae4)
       assert.strictEqual(c.models.ttsLanguage, "en-IN");
+      // No plan: the phone's own voice (owner, 2026-12-05; free-voice-test).
+      assert.strictEqual(c.models.ttsEngine, "device");
       assert.deepStrictEqual(c.limits, { maxToolRounds: 6 });
       for (const w of ["remind", "call", "alarm", "weather", "my", "email", "reminder", "shortcut"]) {
         assert.ok(c.routing.toolWords.includes(w), `toolWords has ${w}`);
