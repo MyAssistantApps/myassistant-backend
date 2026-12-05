@@ -62,7 +62,9 @@ async function ping(alert, host, callerName, n) {
   const title = n === 1 ? `Urgent from ${callerName}` : `Urgent from ${callerName} (Not Yet Seen)`;
   const r = await require("../services/push").send(host.fcm_token, title, body,
     { kind: "agent_message_urgent", alertId: alert.id, ping: n },
-    { channelId: "hari_emergency", tag: `urgent-${alert.id}` });
+    // Its own tag per ring: a ring that REPLACES the first banner is silent
+    // on Android (seen on the owner's phone, 2026-12-05).
+    { channelId: "hari_emergency", tag: `urgent-${alert.id}-${n}` });
   return r.ok;
 }
 

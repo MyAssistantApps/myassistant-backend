@@ -403,6 +403,8 @@ async function test(name, fn) {
     const u = require("../src/connect/urgent");
     assert.deepStrictEqual([1, 2].map(u.gapAfter), [300_000, 300_000]);
     assert.strictEqual(u.MAX_PINGS, 2);
+    const src = require("fs").readFileSync(require.resolve("../src/connect/urgent"), "utf8");
+    assert.match(src, /tag: `urgent-\$\{alert\.id\}-\$\{n\}`/, "each ring its own banner, or the second is silent");
   });
   await test("an urgent alert rings once and queues the second ring in 5 minutes", async () => {
     const u = require("../src/connect/urgent");
