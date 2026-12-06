@@ -863,7 +863,8 @@ const tell = (from, toPhone, message) => db.one(
     const js = fs.readFileSync(path.join(__dirname, "..", "src", "routes", "admin_panel", "app.js"), "utf8");
     assert.match(js, /leftoversCard\(\)/);
     assert.match(js, /api\("\/maintenance\/orphans\/purge", \{ method: "POST" \}\)/);
-    assert.match(js, /if \(!confirm\(msg\)\) return;/);
+    // A confirm that states the numbers (a dialog since the 2026-12-06 redesign).
+    assert.match(js, /if \(!await dialog\(\{ title: "Remove Leftovers\?", message: msg, danger: true/);
     assert.match(js, /\$\{d\.totalRows\} database rows/);
     assert.match(js, /Remove leftovers/);
   });

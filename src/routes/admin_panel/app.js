@@ -101,7 +101,7 @@ const dayLabel = (iso) => {
 let toastTimer = null;
 function toast(msg, isError) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());
-  const el = h("div", { class: "toast" + (isError ? " error" : "") }, msg);
+  const el = h("div", { class: "toast" + (isError ? " error" : ""), role: "status" }, icon(isError ? "alert" : "checkCircle"), msg);
   document.body.append(el);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), 3500);
@@ -202,34 +202,46 @@ function hbarList(items) {
 /* ------------------------------------------------------------------ */
 
 function showLogin() {
-  const err = h("div", { class: "login-error" });
-  const input = h("input", { class: "input", type: "password", placeholder: "Enter the admin key", autocomplete: "current-password" });
-  const btn = h("button", { class: "btn primary", style: "width:100%; margin-top:6px; justify-content:center;" }, "Sign in");
-  const submit = async () => {
+  const err = h("div", { class: "login-error", role: "alert" });
+  const input = h("input", { class: "input", id: "admin-key", type: "password", placeholder: "Your administrator key", autocomplete: "current-password" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, "Sign In");
+  const submit = async (e) => {
+    e.preventDefault();
     err.textContent = "";
+    if (!input.value.trim()) { err.textContent = "Enter the administrator key."; input.focus(); return; }
     btn.disabled = true;
+    btn.textContent = "Signing in…";
     try {
       await api("/login", { method: "POST", body: { key: input.value } });
       location.hash = "#/";
       render();
-    } catch (e) {
-      err.textContent = e.message;
+    } catch (e2) {
+      err.textContent = e2.message === "HTTP 401" || /key/i.test(e2.message) ? "That key is not correct." : e2.message;
     }
     btn.disabled = false;
+    btn.textContent = "Sign In";
   };
-  btn.addEventListener("click", submit);
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  const [envCls, envName] = envOf();
+  const point = (ic, t) => h("div", {}, icon(ic), t);
   $app.replaceChildren(
     h("div", { class: "login-wrap" },
-      h("div", { class: "login-card" },
-        h("div", { class: "brand-mark" }, "M"),
-        h("h1", {}, "MyAssistant Admin"),
-        h("div", { class: "sub" }, "Sign in with the administrator key."),
-        h("div", { class: "field" }, h("label", {}, "Admin key"), input),
-        btn, err
-      )
-    )
-  );
+      h("div", { class: "login-art" },
+        h("div", { class: "brand" }, h("div", { class: "brand-mark" }, icon("logo")), "MyAssistant"),
+        h("div", {},
+          h("h2", {}, "Run the assistant your users rely on."),
+          h("p", {}, "Usage, spend, people, conversations, payments and releases, in one place.")),
+        h("div", { class: "login-points" },
+          point("pulse", "Live activity as it happens"),
+          point("rupee", "Spend, wallet, cashback and payouts"),
+          point("shield", "Signed in with your administrator key only"))),
+      h("div", { class: "login-side" },
+        h("form", { class: "login-card", onsubmit: submit },
+          h("span", { class: "env " + envCls, style: "margin-bottom:22px;" }, h("i"), h("b", {}, envName + " server")),
+          h("h1", {}, "Sign in to Admin"),
+          h("div", { class: "sub" }, "Use the administrator key for this server."),
+          h("div", { class: "field" }, h("label", { for: "admin-key" }, "Administrator key"), input),
+          btn, err,
+          h("div", { class: "login-foot" }, icon("shield"), "Sessions end after 12 hours, or when the key changes.")))));
   input.focus();
 }
 
@@ -262,11 +274,170 @@ const ICONS = {
   refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0 0 20.5 15",
   info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01",
   user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  x: "M18 6L6 18M6 6l12 12",
+  alert: "M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  checkCircle: "M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4L12 14l-3-3",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  spark: "M12 3l1.9 5.8L20 10.7l-5 3.9L16.6 21 12 17.6 7.4 21 9 14.6l-5-3.9 6.1-1.9z",
+  plus: "M12 5v14M5 12h14",
+  trash: "M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6",
+  copy: "M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1",
+  edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  rupee: "M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10",
+  gift: "M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z",
+  megaphone: "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15.5 8.5a5 5 0 0 1 0 7M18.4 5.6a9 9 0 0 1 0 12.8",
+  chevronDown: "M6 9l6 6 6-6",
+  chevronLeft: "M15 18l-6-6 6-6",
+  external: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3",
+  logo: "M12 3a4 4 0 0 0-4 4v4a4 4 0 0 0 8 0V7a4 4 0 0 0-4-4zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7",
 };
 function icon(name) {
   const s = svgEl("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
   s.append(svgEl("path", { d: ICONS[name] || ICONS.grid }));
   return s;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dialogs (replace the browser's prompt/confirm boxes)                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One dialog for everything. Resolves with the field values (an object,
+ * or true when there are no fields) on confirm, null on cancel/Escape.
+ *  fields: [{ name, label, type: text|number|textarea|select|checkbox, value,
+ *             placeholder, help, options: [[value, label]], required, min, max }]
+ */
+function dialog({ title, message = "", tone = "accent", ic = "info", fields = [], confirm = "Continue",
+  cancel = "Cancel", danger = false, wide = false, extra = null, validate = null } = {}) {
+  return new Promise((resolve) => {
+    const inputs = {};
+    const err = h("div", { class: "login-error", style: "margin-top:0; min-height:0;" });
+    const body = fields.map((f) => {
+      const id = "f-" + f.name;
+      let el;
+      if (f.type === "textarea") el = h("textarea", { class: "input", id, placeholder: f.placeholder || "", rows: f.rows || 4 }, f.value ?? "");
+      else if (f.type === "select") {
+        el = h("select", { class: "input", id }, (f.options || []).map(([v, l]) => h("option", { value: v }, l)));
+        if (f.value !== undefined) el.value = f.value;
+      } else if (f.type === "checkbox") {
+        el = h("input", { type: "checkbox", id, checked: Boolean(f.value) });
+        inputs[f.name] = el;
+        return h("div", { class: "field check" }, h("label", { for: id }, el, f.label), f.help ? h("div", { class: "help" }, f.help) : null);
+      } else {
+        el = h("input", { class: "input", id, type: f.type || "text", placeholder: f.placeholder || "", value: f.value ?? "",
+          inputmode: f.type === "number" ? "decimal" : null, min: f.min ?? null, max: f.max ?? null, autocomplete: "off" });
+      }
+      inputs[f.name] = el;
+      return h("div", { class: "field" }, h("label", { for: id }, f.label, f.required ? null : h("span", { class: "faint", style: "font-weight:400;" }, f.optionalText === false ? "" : "  (optional)")), el,
+        f.help ? h("div", { class: "help" }, f.help) : null);
+    });
+    const values = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.type === "checkbox" ? el.checked : el.value.trim()]));
+    const done = (v) => { back.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const ok = h("button", { class: "btn " + (danger ? "danger solid" : "primary"), type: "submit" }, confirm);
+    const submit = (e) => {
+      e?.preventDefault();
+      const v = values();
+      for (const f of fields) {
+        if (f.required && f.type !== "checkbox" && !v[f.name]) { err.textContent = `${f.label} is required.`; inputs[f.name].focus(); return; }
+        if (f.type === "number" && v[f.name] !== "" && !Number.isFinite(Number(v[f.name]))) { err.textContent = `${f.label} must be a number.`; inputs[f.name].focus(); return; }
+      }
+      const problem = validate ? validate(v) : null;
+      if (problem) { err.textContent = problem; return; }
+      done(fields.length ? v : true);
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
+    document.addEventListener("keydown", onKey, true);
+    const form = h("form", { class: "modal" + (wide ? " wide" : ""), role: "dialog", "aria-modal": "true", "aria-label": title, onsubmit: submit },
+      h("div", { class: "modal-head" },
+        h("div", { class: "mi " + (danger ? "danger" : tone) }, icon(danger ? "alert" : ic)),
+        h("div", {}, h("h2", {}, title), message ? h("p", {}, message) : null)),
+      (body.length || extra) ? h("div", { class: "modal-body" }, body, extra, err) : h("div", { class: "modal-body", style: "padding-top:6px;" }, err),
+      h("div", { class: "modal-foot" },
+        cancel ? h("button", { class: "btn", type: "button", onclick: () => done(null) }, cancel) : null, ok));
+    const back = h("div", { class: "modal-back", onmousedown: (e) => { if (e.target === back) done(null); } }, form);
+    document.body.append(back);
+    (Object.values(inputs)[0] || ok).focus();
+  });
+}
+const confirmBox = (title, message, opts = {}) => dialog({ title, message, confirm: "Confirm", ic: "alert", tone: "warn", ...opts });
+const formBox = (title, message, fields, opts = {}) => dialog({ title, message, fields, confirm: "Save", ic: "edit", ...opts });
+function copyBox(title, text) {
+  const pre = h("pre", { class: "copy" }, text);
+  return dialog({ title, ic: "copy", confirm: "Copy", cancel: "Close", wide: true, extra: pre })
+    .then(async (v) => { if (v) { try { await navigator.clipboard.writeText(text); toast("Copied."); } catch (_) { toast("Select the text and copy it.", true); } } });
+}
+
+/* Avatars get a steady colour from their initials. */
+/**
+ * TITLE CASE for headings (the team's rule): page titles and card titles,
+ * first text only, small words kept small, words with capitals or digits
+ * (OpenAI, UPI, 30d) left as written.
+ */
+const SMALL = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "of", "on", "or", "per", "the", "to", "vs", "with", "via"]);
+function titleCase(text) {
+  return text.replace(/[A-Za-z][\w'’]*/g, (w, i) => {
+    if (/[A-Z0-9]/.test(w.slice(1)) || /\d/.test(w)) return w;
+    if (i > 0 && SMALL.has(w.toLowerCase())) return w.toLowerCase();
+    return w[0].toUpperCase() + w.slice(1);
+  });
+}
+function titleHeadings(root) {
+  root.querySelectorAll(".page-title, .card h3, .modal-head h2, .btn, .backlink").forEach((el) => {
+    if (el.dataset.tc) return;
+    el.dataset.tc = "1";
+    const first = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (first) first.textContent = titleCase(first.textContent);
+  });
+}
+
+function tintAvatars(root) {
+  root.querySelectorAll(".avatar:not([data-tinted])").forEach((a) => {
+    const t = a.textContent || "";
+    let n = 0;
+    for (const ch of t) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+    a.classList.add("a" + (n % 8));
+    a.dataset.tinted = "1";
+  });
+}
+
+/**
+ * PHONES: every table becomes a list of labelled cards (style.css,
+ * table.stack). Each cell gets its column's heading as data-label; the
+ * first real column leads the card. Runs again whenever a table redraws.
+ */
+function enhanceTables(root) {
+  root.querySelectorAll("table").forEach((t) => {
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.replace(/[↑↓]/g, "").trim());
+    if (!heads.length) return;
+    t.classList.add("stack");
+    t.querySelectorAll("tbody tr").forEach((tr) => {
+      let col = 0;
+      let lead = false;
+      for (const td of tr.children) {
+        const label = heads[col] || "";
+        if (td.dataset.label === undefined) td.dataset.label = label;
+        if (!lead && !td.classList.contains("rank") && !td.hasAttribute("colspan")) { td.classList.add("lead"); lead = true; }
+        col += Number(td.getAttribute("colspan") || 1);
+      }
+    });
+  });
+  tintAvatars(root);
+  titleHeadings(root);
+}
+let enhanceQueued = false;
+const enhanceObserver = new MutationObserver(() => {
+  if (enhanceQueued) return;
+  enhanceQueued = true;
+  requestAnimationFrame(() => { enhanceQueued = false; const m = document.querySelector(".main"); if (m) enhanceTables(m); });
+});
+
+/** Which server this panel belongs to, from its own address. */
+function envOf() {
+  const host = location.hostname;
+  if (host === "backend.envisionsit.in") return ["live", "Live"];
+  if (/^dev\.|sslip\.io$/.test(host)) return ["dev", "Dev"];
+  return ["local", "Local"];
 }
 
 /* Theme: system, light or dark; remembered per browser. */
@@ -289,24 +460,29 @@ const NAV = [
   ["Overview", [["#/", "Dashboard", "grid"], ["#/live", "Live", "pulse"], ["#/analytics", "Analytics", "chart"]]],
   ["People", [["#/users", "Users", "users"], ["#/phones", "Phones", "phone"], ["#/feedback", "Feedback", "inbox"]]],
   ["Content", [["#/conversations", "Conversations", "chat"], ["#/recordings", "Recordings", "mic"],
-    ["#/documents", "Documents", "file"], ["#/video-notes", "Video notes", "video"]]],
-  ["Operations", [["#/activity", "Activity", "list"], ["#/outcomes", "Task outcomes", "check"],
-    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"], ["#/sponsored", "Sponsored listings", "flag"],
-    ["#/flags", "App updates", "flag"], ["#/debug", "System & debug", "cpu"]]],
+    ["#/documents", "Documents", "file"], ["#/video-notes", "Video Notes", "video"]]],
+  ["Money", [["#/wallet", "Wallet & Credits", "wallet"], ["#/cashback", "Cashback", "rupee"], ["#/sponsored", "Sponsored Listings", "megaphone"]]],
+  ["Operations", [["#/activity", "Activity", "list"], ["#/outcomes", "Task Outcomes", "check"],
+    ["#/broadcast", "Notifications", "bell"], ["#/flags", "App Updates", "refresh"], ["#/debug", "System & Debug", "cpu"]]],
 ];
 const NAV_FLAT = NAV.flatMap(([, items]) => items);
 
 function shell(activeHash, content) {
+  const shellEl = h("div", { class: "shell" });
+  const closeNav = () => shellEl.classList.remove("nav-open");
   const nav = NAV.flatMap(([group, items]) => [
     h("div", { class: "nav-group" }, group),
     ...items.map(([hash, label, ic]) =>
       h("button", {
         class: "nav-item" + (hash === activeHash ? " active" : ""),
-        onclick: () => { location.hash = hash; },
-      }, icon(ic), label)),
+        "aria-current": hash === activeHash ? "page" : null,
+        onclick: () => { closeNav(); location.hash = hash; },
+      }, icon(ic), label, navCounts[hash] ? h("span", { class: "count" }, String(navCounts[hash])) : null)),
   ]);
+  const page = NAV_FLAT.find(([hash]) => hash === activeHash);
+  const group = NAV.find(([, items]) => items.some(([hash]) => hash === activeHash));
   const themeBtn = h("button", {
-    class: "icon-btn", title: "Switch light / dark",
+    class: "icon-btn", title: "Switch light or dark", "aria-label": "Switch light or dark",
     onclick: () => {
       store.set("adm-theme", isDark() ? "light" : "dark");
       applyTheme();
@@ -314,26 +490,80 @@ function shell(activeHash, content) {
     },
   }, icon(isDark() ? "sun" : "moon"));
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
-  $app.replaceChildren(
-    h("div", { class: "shell" },
-      h("aside", { class: "sidebar" },
-        h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "M"), h("span", {}, "MyAssistant")),
-        h("button", { class: "search-trigger", onclick: openPalette },
-          icon("search"), "Search…", h("kbd", {}, mac ? "⌘K" : "Ctrl K")),
-        ...nav,
-        h("div", { class: "spacer" }),
-        h("div", { class: "sidebar-foot" },
-          h("button", {
-            class: "nav-item", onclick: async () => {
-              try { await api("/logout", { method: "POST" }); } catch (_) {}
-              showLogin();
-            },
-          }, icon("logout"), "Sign out"),
-          themeBtn)
-      ),
-      h("main", { class: "main" }, content)
-    )
-  );
+  const [envCls, envName] = envOf();
+  const accountBtn = h("button", { class: "avatar-btn", "aria-label": "Account", onclick: (e) => openAccountMenu(e.currentTarget) },
+    h("span", { class: "avatar", style: "width:34px; height:34px;" }, "AD"));
+  shellEl.append(
+    h("aside", { class: "sidebar", "aria-label": "Navigation" },
+      h("div", { class: "brand" }, h("div", { class: "brand-mark" }, icon("logo")),
+        h("div", {}, h("div", { class: "name" }, "MyAssistant"), h("div", { class: "tag" }, "Admin console"))),
+      h("nav", { class: "sidebar-scroll" }, nav),
+      h("div", { class: "sidebar-foot" },
+        h("span", { class: "avatar" }, "AD"),
+        h("div", { class: "who" }, h("b", {}, "Administrator"), h("span", {}, envName + " server")),
+        h("button", {
+          class: "icon-btn", title: "Sign out", "aria-label": "Sign out", onclick: signOut,
+        }, icon("logout")))),
+    h("div", { class: "scrim", onclick: closeNav }),
+    h("div", { class: "main-col" },
+      h("header", { class: "topbar" },
+        h("button", { class: "icon-btn menu-btn", "aria-label": "Open navigation", onclick: () => shellEl.classList.add("nav-open") }, icon("menu")),
+        h("div", { class: "crumbs" },
+          group ? h("span", { class: "hide-sm" }, group[0]) : null,
+          group ? h("span", { class: "sep hide-sm" }, "/") : null,
+          h("b", {}, page ? page[1] : activeHash.startsWith("#/user/") ? "User" : "Admin")),
+        h("div", { class: "grow" }),
+        h("button", { class: "search-trigger", onclick: openPalette, "aria-label": "Search" },
+          icon("search"), h("span", {}, "Search pages and people…"), h("kbd", {}, mac ? "⌘K" : "Ctrl K")),
+        h("span", { class: "env " + envCls, title: "You are looking at the " + envName.toLowerCase() + " server" }, h("i"), h("b", {}, envName)),
+        themeBtn, accountBtn),
+      h("main", { class: "main", id: "main" }, content)));
+  $app.replaceChildren(shellEl);
+  const main = shellEl.querySelector(".main");
+  enhanceTables(main);
+  enhanceObserver.disconnect();
+  enhanceObserver.observe(main, { childList: true, subtree: true });
+  if (!navCountsLoaded) loadNavCounts();
+}
+
+/** Small numbers beside pages that need a person (new feedback). */
+const navCounts = {};
+let navCountsLoaded = false;
+async function loadNavCounts() {
+  navCountsLoaded = true;
+  try {
+    const f = await api("/feedback?status=new&limit=1");
+    const n = Number(f.counts?.new) || 0;
+    if (n) {
+      navCounts["#/feedback"] = n;
+      const btn = [...document.querySelectorAll(".nav-item")].find((b) => b.textContent.startsWith("Feedback"));
+      if (btn && !btn.querySelector(".count")) btn.append(h("span", { class: "count" }, String(n)));
+    }
+  } catch (_) { /* the badge is a nicety */ }
+}
+
+async function signOut() {
+  try { await api("/logout", { method: "POST" }); } catch (_) {}
+  navCountsLoaded = false;
+  showLogin();
+}
+
+function openAccountMenu(anchor) {
+  document.querySelector(".menu")?.remove();
+  const r = anchor.getBoundingClientRect();
+  const [, envName] = envOf();
+  const close = () => { menu.remove(); document.removeEventListener("mousedown", away, true); };
+  const away = (e) => { if (!menu.contains(e.target)) close(); };
+  const setTheme = (t) => { store.set("adm-theme", t); applyTheme(); close(); render(); };
+  const menu = h("div", { class: "menu", role: "menu", style: `top:${r.bottom + 8}px; right:${Math.max(8, window.innerWidth - r.right)}px;` },
+    h("div", { class: "menu-head" }, h("b", {}, "Administrator"), h("span", {}, envName + " server · " + location.host)),
+    h("button", { onclick: () => setTheme("light") }, icon("sun"), "Light theme"),
+    h("button", { onclick: () => setTheme("dark") }, icon("moon"), "Dark theme"),
+    h("button", { onclick: () => setTheme("system") }, icon("cpu"), "Match this device"),
+    h("hr"),
+    h("button", { class: "danger", onclick: () => { close(); signOut(); } }, icon("logout"), "Sign out"));
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener("mousedown", away, true));
 }
 
 /* ⌘K: jump to any page or user. */
@@ -382,7 +612,7 @@ function openPalette() {
     else if (e.key === "Escape") close();
   });
   const back = h("div", { class: "palette-back", onclick: (e) => { if (e.target === back) close(); } },
-    h("div", { class: "palette" }, input, list));
+    h("div", { class: "palette" }, h("div", { class: "palette-input" }, icon("search"), input), list));
   document.body.append(back);
   draw();
   input.focus();
@@ -399,11 +629,18 @@ function pageHead(title, sub, ...actions) {
   return h("div", { class: "page-head" },
     h("div", {}, h("div", { class: "page-title" }, title),
       sub ? h("div", { class: "page-sub" }, sub) : null),
-    actions.length ? h("div", { style: "display:flex; gap:8px;" }, actions) : null
+    actions.length ? h("div", { class: "page-actions" }, actions) : null
   );
 }
 
-const loading = () => h("div", { class: "muted", style: "padding:40px 0;" }, "Loading…");
+const loading = () => h("div", { "aria-busy": "true" },
+  h("div", { class: "skel", style: "height:34px; width:260px; margin-bottom:24px;" }),
+  h("div", { class: "grid kpis-hero" }, [1, 2, 3, 4].map(() => h("div", { class: "kpi skel", style: "height:108px;" }))),
+  h("div", { class: "card skel section-gap", style: "height:320px;" }));
+
+/** A friendly empty state: an icon, what is missing, and what to do. */
+const emptyState = (title, text, ic = "inbox") =>
+  h("div", { class: "empty" }, h("div", { class: "ei" }, icon(ic)), h("b", {}, title), text ? h("div", {}, text) : null);
 
 async function render() {
   const hash = location.hash || "#/";
@@ -722,11 +959,38 @@ function topUsersTable(rows) {
 
 let dashDays = Number(store.get("adm-days", "30")) || 30;
 
+/**
+ * NEEDS YOUR ATTENTION: what is waiting on a person, first thing on the
+ * dashboard. Each source is optional; a failure hides its tile.
+ */
+async function attentionItems() {
+  const [fb, oc, cb] = await Promise.all([
+    api("/feedback?status=new&limit=1").catch(() => null),
+    api("/outcomes?days=7&limit=1").catch(() => null),
+    api("/cashback").catch(() => null),
+  ]);
+  const tiles = [];
+  const tile = (n, label, hash, tone, ic) => tiles.push(h("a", { href: hash },
+    h("span", { class: "ai " + tone }, icon(ic)), h("div", {}, h("b", {}, String(n)), h("span", {}, label))));
+  const newFb = Number(fb?.counts?.new) || 0;
+  if (newFb) tile(newFb, newFb === 1 ? "new piece of feedback" : "new pieces of feedback", "#/feedback", "accent", "inbox");
+  const failed = Number(oc?.summary?.failed) || 0;
+  if (failed) tile(failed, "tasks failed this week", "#/outcomes", "danger", "alert");
+  const payouts = (cb?.payouts || []).length;
+  if (payouts) tile(payouts, payouts === 1 ? "cashback withdrawal to pay" : "cashback withdrawals to pay", "#/cashback", "warn", "rupee");
+  const review = (cb?.review || []).length + (cb?.unmatched || []).length;
+  if (review) tile(review, "purchases waiting for a decision", "#/cashback", "warn", "wallet");
+  if (!tiles.length) return null;
+  return h("div", {},
+    h("div", { class: "nav-group", style: "padding:0 0 8px;" }, "Needs your attention"),
+    h("div", { class: "attn" }, tiles));
+}
+
 async function viewOverview() {
   shell("#/", h("div", {}, pageHead("Dashboard", "Loading…"),
     h("div", { class: "grid kpis-hero" }, [1, 2, 3, 4].map(() => h("div", { class: "kpi skel", style: "height:104px;" }))),
     h("div", { class: "card skel section-gap", style: "height:300px;" })));
-  const [d, o] = await Promise.all([api("/dashboard?days=" + dashDays), api("/overview").catch(() => null)]);
+  const [d, o, attn] = await Promise.all([api("/dashboard?days=" + dashDays), api("/overview").catch(() => null), attentionItems()]);
   usdInr = d.usdInr || usdInr;
   const k = d.kpis;
   const updated = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
@@ -775,6 +1039,7 @@ async function viewOverview() {
 
   shell("#/", h("div", {},
     pageHead("Dashboard", `Last ${d.days} days · India time`, rangeSeg, curSeg, refresh),
+    attn,
     ...notices,
     h("div", { class: "grid kpis-hero" },
       kpiCard("Active users", compact(k.active), { cur: k.active, prev: k.activePrev, spark: d.series.active.map((x) => x.count), sub: `of ${k.users} total` }),
@@ -1073,10 +1338,12 @@ async function viewUserDetail(id) {
 
   const pushBtn = h("button", {
     class: "btn", disabled: !u.has_device, onclick: async () => {
-      const title = prompt("Notification title:", "Hello from MyAssistant");
-      if (title === null) return;
-      const body = prompt("Notification message:", "This is a test notification.");
-      if (body === null) return;
+      const v = await formBox("Send a Notification", `Sent to ${u.name || "this user"}'s phone now.`, [
+        { name: "title", label: "Title", value: "Hello from MyAssistant", required: true },
+        { name: "body", label: "Message", type: "textarea", value: "This is a test notification.", required: true },
+      ], { confirm: "Send", ic: "bell" });
+      if (!v) return;
+      const { title, body } = v;
       try { await api("/users/" + id + "/push", { method: "POST", body: { title, body } }); toast("Push sent."); }
       catch (e) { toast(e.message, true); }
     },
@@ -1084,7 +1351,7 @@ async function viewUserDetail(id) {
 
   const clearBtn = h("button", {
     class: "btn", disabled: !u.has_device, onclick: async () => {
-      if (!confirm("Clear this user's registered device? They re-register on next app launch.")) return;
+      if (!await confirmBox("Clear This Device?", "The user's registered phone is removed. It registers again the next time they open the app.", { confirm: "Clear Device" })) return;
       try { await api("/users/" + id + "/clear-device", { method: "POST" }); toast("Device cleared."); render(); }
       catch (e) { toast(e.message, true); }
     },
@@ -1092,14 +1359,18 @@ async function viewUserDetail(id) {
 
   const deleteBtn = h("button", {
     class: "btn danger", onclick: async () => {
-      const typed = prompt(
-        `This permanently deletes user #${id} (${u.email || u.name || "no email"}) and ALL their data — call recordings, documents, memories, reminders, everything. Type DELETE to confirm.`);
-      if (typed !== "DELETE") return;
+      const v = await dialog({
+        title: `Delete ${u.name || "User #" + id}?`, danger: true, confirm: "Delete Permanently",
+        message: `This permanently deletes user #${id} (${u.email || u.name || "no email"}) and all their data: call recordings, documents, memories, reminders, everything. It cannot be undone.`,
+        fields: [{ name: "typed", label: "Type DELETE to confirm", required: true, optionalText: false }],
+        validate: (x) => (x.typed === "DELETE" ? null : "Type DELETE in capital letters to confirm."),
+      });
+      if (!v) return;
       try {
         // Show what actually went. Owner, 2026-09-25: "i ran but db files
         // have not yet deleted" — a bare "User deleted." proved nothing.
         const r = await api("/users/" + id, { method: "DELETE" });
-        alert(erasedSummary(id, r));
+        await dialog({ title: "User Deleted", message: erasedSummary(id, r), ic: "checkCircle", confirm: "Done", cancel: null });
         location.hash = "#/users";
       } catch (e) { toast(e.message, true); }
     },
@@ -2039,7 +2310,7 @@ async function viewBroadcast() {
         : null;
       if (targeted && !ids.length) return toast("Pick at least one user, or choose All users.", true);
       const who = targeted ? `${ids.length} selected user${ids.length === 1 ? "" : "s"}` : "EVERY registered device";
-      if (!confirm(`Send this notification to ${who}?\n\n${title.value}\n${msg.value}`)) return;
+      if (!await confirmBox(`Send to ${who}?`, `${title.value}\n${msg.value}`, { confirm: "Send Now", ic: "megaphone", tone: "accent", danger: !targeted })) return;
       send.disabled = true;
       try {
         const r = await api("/broadcast", {
@@ -2164,13 +2435,12 @@ function leftoversCard() {
     const btn = h("button", {
       class: "btn danger", disabled: !anything, onclick: async () => {
         const msg =
-          "Remove everything left behind by deleted accounts?\n\n" +
           `${d.totalRows} database rows in ${rows.length} tables\n` +
           `${recFiles} call recording files\n` +
           `${f.documentFiles || 0} document files in ${f.documentFolders || 0} folders\n` +
           `${f.mediaFiles || 0} video-note files in ${f.mediaFolders || 0} folders\n\n` +
           "None of it belongs to an account that still exists. This cannot be undone.";
-        if (!confirm(msg)) return;
+        if (!await dialog({ title: "Remove Leftovers?", message: msg, danger: true, confirm: "Remove Everything" })) return;
         btn.disabled = true;
         try {
           const r = await api("/maintenance/orphans/purge", { method: "POST" });
@@ -2297,7 +2567,7 @@ async function viewRecordings() {
         h("button", {
           class: "btn danger",
           onclick: async (e) => {
-            if (!confirm("Delete this recording? The audio file is removed from the server.")) return;
+            if (!await confirmBox("Delete This Recording?", "The audio file is removed from the server. This cannot be undone.", { danger: true, confirm: "Delete" })) return;
             e.target.disabled = true;
             try {
               // Stop playback first: a browser holding the file open
@@ -2415,7 +2685,7 @@ async function viewVideoNotes() {
           await navigator.clipboard.writeText(r.script);
           toast("Script copied.");
         } catch (_) {
-          prompt("Copy the script:", r.script);
+          copyBox("Copy the Script", r.script);
         }
       },
     }, "Copy script"));
@@ -2430,9 +2700,9 @@ async function viewVideoNotes() {
           const said = r.teleprompter
             ? `“${r.teleprompter.consent}”`
             : `the consent sentence the app showed (script v${r.scriptVersion})`;
-          if (!confirm(
+          if (!await confirmBox("Confirm It Is Them",
             `Watch the video first.\n\nI watched it: the person in it is ${who}, the account ` +
-            `holder, and they read the consent sentence out loud:\n\n${said}\n\nConfirm?`)) return;
+            `holder, and they read the consent sentence out loud:\n\n${said}`, { confirm: "I Watched It", ic: "shield", tone: "accent" })) return;
           e.target.disabled = true;
           try {
             await api(`/video-notes/${r.id}/verify`, { method: "POST", body: { confirm: true } });
@@ -2454,7 +2724,7 @@ async function viewVideoNotes() {
         const f = file.files && file.files[0];
         if (!f) return;
         const who = r.recipient.onApp ? r.recipient.name : `${r.sender.name || "the sender"} (to share)`;
-        if (!confirm(`Deliver "${f.name}" (${fmtBytes(f.size)}) to ${who} now?`)) { file.value = ""; return; }
+        if (!await confirmBox("Deliver This Video?", `"${f.name}" (${fmtBytes(f.size)}) goes to ${who} now.`, { confirm: "Deliver", ic: "video", tone: "accent" })) { file.value = ""; return; }
         const form = new FormData();
         form.append("file", f);
         btn.disabled = true;
@@ -2490,8 +2760,11 @@ async function viewVideoNotes() {
       box.append(h("button", {
         class: "btn sm danger",
         onclick: async () => {
-          const reason = prompt("Why couldn't it be made? The sender is told it couldn't be made.", "");
-          if (reason === null) return;
+          const v = await formBox("Mark as Failed", "The sender is told the video could not be made.", [
+            { name: "reason", label: "Reason", type: "textarea", placeholder: "For example: the face was not clear enough" },
+          ], { confirm: "Mark Failed", danger: true });
+          if (!v) return;
+          const reason = v.reason;
           try {
             await api(`/video-notes/${r.id}/fail`, { method: "POST", body: { reason } });
             toast("Marked failed.");
@@ -2639,13 +2912,17 @@ async function viewCashback() {
         `only ${inr(p.coveredPaise)} is still confirmed: refuse it`) : null),
     h("td", {}, h("code", {}, p.upiId)),
     h("td", {},
-      h("button", { class: "btn sm primary", onclick: () => {
-        const ref = prompt(`Pay ${inr(p.amountPaise)} to ${p.upiId} first.\nThen enter the payment reference (UTR):`);
-        if (ref && ref.trim()) act(`/cashback/payouts/${p.id}`, { status: "paid", reference: ref.trim() }, "Marked as paid; the user was told.");
-      } }, "Mark paid"), " ",
-      h("button", { class: "btn sm", onclick: () => {
-        const why = prompt("Why is this withdrawal refused? The user sees this.");
-        if (why !== null) act(`/cashback/payouts/${p.id}`, { status: "rejected", note: why.trim() }, "Refused; the amount is back in their balance.");
+      h("button", { class: "btn sm primary", onclick: async () => {
+        const v = await formBox("Mark as Paid", `Pay ${inr(p.amountPaise)} to ${p.upiId} first, then enter the payment reference. The user is told it was paid.`, [
+          { name: "ref", label: "Payment reference (UTR)", required: true, placeholder: "12-digit UTR" },
+        ], { confirm: "Mark Paid", ic: "rupee" });
+        if (v) act(`/cashback/payouts/${p.id}`, { status: "paid", reference: v.ref }, "Marked as paid; the user was told.");
+      } }, "Mark Paid"), " ",
+      h("button", { class: "btn sm", onclick: async () => {
+        const v = await formBox("Refuse This Withdrawal", "The amount goes back to their balance. The user sees the reason.", [
+          { name: "why", label: "Reason", type: "textarea", required: true },
+        ], { confirm: "Refuse", danger: true });
+        if (v) act(`/cashback/payouts/${p.id}`, { status: "rejected", note: v.why }, "Refused; the amount is back in their balance.");
       } }, "Refuse")));
 
   const txnRow = (t, withActions) => h("tr", {},
@@ -2658,21 +2935,22 @@ async function viewCashback() {
     h("td", {}, badge(t.status), t.review ? h("span", { class: "badge warn", style: "margin-left:4px;" }, "review") : null,
       t.note ? h("div", { class: "sub", style: "margin-top:4px;" }, t.note) : null),
     h("td", {}, !withActions ? null : [
-      h("button", { class: "btn sm primary", onclick: () => {
-        let userId;
-        if (t.userId == null) {
-          const typed = prompt("No click matched this purchase. Enter the user id it belongs to:");
-          if (!typed) return;
-          userId = parseInt(typed, 10);
-          if (!Number.isInteger(userId) || userId <= 0) return toast("That is not a user id.", true);
-        }
-        if (confirm(`Confirm ${inr(t.cashbackPaise)} cashback for this purchase?`)) {
-          act(`/cashback/txns/${t.id}`, { status: "confirmed", userId, note: "confirmed by hand" }, "Confirmed.");
-        }
+      h("button", { class: "btn sm primary", onclick: async () => {
+        const fields = t.userId == null
+          ? [{ name: "userId", label: "User id", type: "number", required: true, help: "No click matched this purchase, so say whose it is." }] : [];
+        const v = await dialog({ title: `Confirm ${inr(t.cashbackPaise)} Cashback?`, ic: "checkCircle",
+          message: `${t.merchant || "Purchase"} · order ${inr(t.salePaise)} · our commission ${inr(t.commissionPaise)}.`,
+          fields, confirm: "Confirm Cashback",
+          validate: (x) => (t.userId == null && !(parseInt(x.userId, 10) > 0) ? "Enter a valid user id." : null) });
+        if (!v) return;
+        const userId = t.userId == null ? parseInt(v.userId, 10) : undefined;
+        act(`/cashback/txns/${t.id}`, { status: "confirmed", userId, note: "confirmed by hand" }, "Confirmed.");
       } }, "Confirm"), " ",
-      h("button", { class: "btn sm", onclick: () => {
-        const why = prompt("Why is it rejected?");
-        if (why !== null) act(`/cashback/txns/${t.id}`, { status: "rejected", note: why.trim() }, "Rejected.");
+      h("button", { class: "btn sm", onclick: async () => {
+        const v = await formBox("Reject This Purchase", "No cashback is paid for it.", [
+          { name: "why", label: "Reason", type: "textarea", required: true },
+        ], { confirm: "Reject", danger: true });
+        if (v) act(`/cashback/txns/${t.id}`, { status: "rejected", note: v.why }, "Rejected.");
       } }, "Reject")]));
 
   const waiting = [...d.review, ...d.unmatched.filter((u) => !d.review.some((r) => r.id === u.id))];
@@ -2684,27 +2962,29 @@ async function viewCashback() {
     h("td", {}, m.eligible ? h("span", { class: "badge good" }, "cashback") : h("span", { class: "badge neutral" }, "no cashback")),
     h("td", {}, (m.rule && m.rule.rateText) || "—"),
     h("td", { class: "num" }, m.rule && m.rule.sharePct != null ? m.rule.sharePct + "%" : "default"),
-    h("td", {}, h("button", { class: "btn sm", onclick: () => {
-      const on = confirm(`Should ${m.name} earn cashback?\nOK = yes, Cancel = no.`);
-      const rate = prompt(`What should the app show for ${m.name}? (for example "Up to 6%"; blank shows nothing)`, (m.rule && m.rule.rateText) || "");
-      if (rate === null) return;
-      const share = prompt("Share of our commission given to the user, in percent (blank = the default):", m.rule && m.rule.sharePct != null ? String(m.rule.sharePct) : "");
-      if (share === null) return;
-      act(`/cashback/rules/${m.id}`, { enabled: on, rateText: rate.trim(), sharePct: share.trim() }, "Saved.");
+    h("td", {}, h("button", { class: "btn sm", onclick: async () => {
+      const v = await formBox(`Cashback at ${m.name}`, "Only switch cashback on for a store whose network allows it in writing.", [
+        { name: "on", label: "Users earn cashback at this store", type: "checkbox", value: Boolean(m.rule ? m.rule.enabled : m.eligible) },
+        { name: "rate", label: "Text shown in the app", value: (m.rule && m.rule.rateText) || "", placeholder: "Up to 6%", help: "Leave blank to show nothing." },
+        { name: "share", label: "User's share of our commission (%)", type: "number", min: 0, max: 100,
+          value: m.rule && m.rule.sharePct != null ? String(m.rule.sharePct) : "", placeholder: "Default", help: "Leave blank to use the server's default share." },
+      ]);
+      if (v) act(`/cashback/rules/${m.id}`, { enabled: v.on, rateText: v.rate, sharePct: v.share }, "Saved.");
     } }, "Edit")));
 
-  const addByHand = h("button", { class: "btn sm", onclick: () => {
-    const userId = prompt("User id the purchase belongs to:");
-    if (!userId) return;
-    const merchant = prompt("Partner id (for example myntra, flipkart, makemytrip):");
-    if (!merchant) return;
-    const sale = prompt("Order amount in rupees:", "0");
-    const commission = prompt("Our commission in rupees:");
-    if (!commission) return;
-    const confirmed = confirm("Is it already validated by the store?\nOK = confirmed, Cancel = pending.");
-    act("/cashback/txns", { userId: userId.trim(), merchant: merchant.trim(), saleInr: sale, commissionInr: commission,
-      status: confirmed ? "confirmed" : "pending" }, "Purchase recorded.");
-  } }, "Add a purchase by hand");
+  const addByHand = h("button", { class: "btn", onclick: async () => {
+    const v = await formBox("Add a Purchase by Hand", "For a network with no automatic reports, or a dispute you won.", [
+      { name: "userId", label: "User id", type: "number", required: true },
+      { name: "merchant", label: "Store", type: "select", required: true,
+        options: (d.partners || []).map((m) => [m.id, m.name]) },
+      { name: "sale", label: "Order amount (₹)", type: "number", value: "0" },
+      { name: "commission", label: "Our commission (₹)", type: "number", required: true },
+      { name: "confirmed", label: "The store has already validated it", type: "checkbox" },
+    ], { confirm: "Record Purchase", ic: "plus" });
+    if (!v) return;
+    act("/cashback/txns", { userId: v.userId, merchant: v.merchant, saleInr: v.sale, commissionInr: v.commission,
+      status: v.confirmed ? "confirmed" : "pending" }, "Purchase recorded.");
+  } }, icon("plus"), "Add Purchase");
 
   const s = d.settings;
   shell("#/cashback", h("div", {},
@@ -2760,71 +3040,85 @@ async function viewWallet() {
     try { await api(path, { method, body }); toast(done); again(); } catch (e) { toast(e.message, true); }
   };
   const MODE = {
-    off: "OFF: nothing is counted and the app shows no wallet.",
-    observe: "OBSERVE: everything is counted and shown in the app; nothing is ever refused.",
-    enforce: "ENFORCE: an action the wallet cannot cover is refused, and live voice needs a paid plan.",
+    off: ["Off", "Nothing is counted and the app shows no wallet."],
+    observe: ["Observe", "Everything is counted and shown in the app. Nothing is ever refused. Start here."],
+    enforce: ["Enforce", "An action the wallet cannot cover is refused, and live voice needs a paid plan."],
   };
-  const modeBtn = (m) => h("button", { class: "btn sm" + (d.mode === m ? " primary" : ""), onclick: () => {
+  const pickMode = async (m) => {
     if (d.mode === m) return;
-    if (confirm(`Switch the wallet to ${m.toUpperCase()}?\n\n${MODE[m]}`)) send("/wallet/mode", "POST", { mode: m }, `Wallet is now ${m}.`);
-  } }, m[0].toUpperCase() + m.slice(1));
-  const grant = h("button", { class: "btn sm", onclick: () => {
-    const userId = prompt("User id to give credits or a plan to:");
-    if (!userId) return;
-    const plan = prompt("Plan to give for 30 days (plus, pro, professional), or leave blank to give credits only:", "");
-    if (plan === null) return;
-    let credits = "";
-    if (!plan.trim()) { credits = prompt("How many credits?"); if (!credits) return; }
-    const note = prompt("A note for the user's wallet history:", "Credits granted") || "";
-    send("/wallet/grant", "POST", { userId: userId.trim(), plan: plan.trim() || undefined,
-      credits: credits ? parseInt(credits, 10) : undefined, note }, "Granted.");
-  } }, "Give credits or a plan");
-  const editPrices = h("button", { class: "btn sm", onclick: () => {
-    const next = {};
-    for (const [k, v] of Object.entries(d.prices)) {
-      const typed = prompt(`Credits for "${k.replace(/_/g, " ")}":`, String(v));
-      if (typed === null) return;
-      const n = parseInt(typed, 10);
-      if (!Number.isInteger(n) || n < 0) return toast("That is not a number.", true);
-      next[k] = n;
-    }
-    send("/wallet/tables/prices", "PUT", { value: next }, "Prices saved.");
-  } }, "Edit prices");
+    const ok = await confirmBox(`Switch the Wallet to ${MODE[m][0]}?`, MODE[m][1] + "\n\nThis changes the app for every user straight away.",
+      { confirm: "Switch to " + MODE[m][0], ic: "wallet", tone: m === "enforce" ? "warn" : "accent" });
+    if (ok) send("/wallet/mode", "POST", { mode: m }, `The wallet is now ${MODE[m][0].toLowerCase()}.`);
+  };
+  const credits = (n) => Number(n || 0).toLocaleString("en-IN");
+  const plans = (d.plans || []).map((p) => [p.id, `${p.name || p.id} (${inr(p.pricePaise)})`]).filter(([id]) => id !== "free");
+  const grant = h("button", { class: "btn primary", onclick: async () => {
+    const v = await formBox("Give Credits or a Plan", "Added to the user's wallet straight away, with a line in their history.", [
+      { name: "userId", label: "User id", type: "number", required: true },
+      { name: "plan", label: "Plan for 30 days", type: "select", options: [["", "No plan, credits only"], ...plans] },
+      { name: "credits", label: "Credits", type: "number", placeholder: "For example 500", help: "Needed when no plan is chosen." },
+      { name: "note", label: "Note in their history", value: "Credits granted" },
+    ], { confirm: "Give", ic: "gift",
+      validate: (x) => (!x.plan && !(parseInt(x.credits, 10) > 0) ? "Choose a plan or enter how many credits to give." : null) });
+    if (!v) return;
+    send("/wallet/grant", "POST", { userId: v.userId, plan: v.plan || undefined,
+      credits: v.credits ? parseInt(v.credits, 10) : undefined, note: v.note }, "Given.");
+  } }, icon("gift"), "Give Credits or a Plan");
+  const PRICE_LABEL = {
+    typed_turn: ["A typed reply", "One question and its answer"], standard_minute: ["Standard voice", "Per minute of speech"],
+    live_minute: ["Live voice", "Per minute of speech"], web_search: ["A web search", "Each search"],
+    image: ["A picture", "Created or edited"], call_minute: ["An AI phone call", "Per minute"],
+  };
+  const editPrices = h("button", { class: "btn sm", onclick: async () => {
+    const v = await formBox("Edit Prices", "What each thing costs a user, in credits. Saved for every user straight away.",
+      Object.entries(d.prices).map(([k, val]) => ({ name: k, label: (PRICE_LABEL[k] || [k.replace(/_/g, " ")])[0], type: "number", value: String(val), required: true, min: 0 })),
+      { validate: (x) => (Object.values(x).some((n) => !Number.isInteger(Number(n)) || Number(n) < 0) ? "Every price must be a whole number of credits." : null) });
+    if (!v) return;
+    send("/wallet/tables/prices", "PUT", { value: Object.fromEntries(Object.entries(v).map(([k, n]) => [k, parseInt(n, 10)])) }, "Prices saved.");
+  } }, icon("edit"), "Edit Prices");
   const t = d.totals;
   shell("#/wallet", h("div", {},
-    h("div", { class: "page-head" },
-      h("div", {},
-        h("div", { class: "page-title" }, "Wallet & credits"),
-        h("div", { class: "page-sub" }, MODE[d.mode] + " Recharges are " +
-          (d.canSell ? "available (payment gateway configured)." : "NOT available: the Razorpay keys and webhook secret are not set on the server."))),
-      h("div", {}, modeBtn("off"), " ", modeBtn("observe"), " ", modeBtn("enforce"), " ", grant)),
-    h("div", { class: "grid kpis" },
-      kpi("Recharge income", inr(t.revenuePaise), `${t.paidOrders} paid, ${t.openOrders} not finished`),
-      kpi("On a paid plan", t.subscribers),
-      kpi("Credits spent (30d)", t.spent30d.toLocaleString("en-IN")),
-      kpi("Credits users still hold", (t.monthlyOutstanding + t.packOutstanding).toLocaleString("en-IN"),
-        `${t.packOutstanding.toLocaleString("en-IN")} bought, never lapse`)),
-    d.funnel ? h("div", { class: "card", style: "margin-bottom:16px; padding:14px 16px;" },
-      h("div", { style: "font-weight:600; margin-bottom:8px;" }, "From sign-up to paying (last 30 days)"),
-      h("div", { class: "grid kpis" },
-        kpi("Signed up", d.funnel.signups30, `${d.funnel.verified30} verified a number`),
-        kpi("Used credits", d.funnel.active30, `${d.funnel.welcomes30} got welcome credits`),
-        kpi("Professional trials", d.funnel.trials30),
-        kpi("Joined by invite", d.funnel.referrals30, `${d.funnel.referrals} in all`),
-        kpi("Have paid", d.funnel.buyers, `${d.funnel.repeatBuyers} more than once`))) : null,
-    h("div", { class: "card table-card" },
-      h("div", { style: "padding:14px 16px 0; font-weight:600; display:flex; justify-content:space-between;" }, "What things cost, in credits", editPrices),
-      h("table", {}, h("tbody", {}, Object.entries(d.prices).map(([k, v]) =>
-        h("tr", {}, h("td", {}, k.replace(/_/g, " ")), h("td", { class: "num" }, v)))))),
-    h("div", { class: "card table-card", style: "margin-top:16px;" },
-      h("div", { style: "padding:14px 16px 0; font-weight:600;" }, "Plans (a 30-day pass) and packs"),
-      h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Price"), h("th", {}, "Credits"), h("th", {}, "Free a day"), h("th", {}, "Live voice"))),
-        h("tbody", {},
-          d.plans.map((p) => h("tr", {}, h("td", {}, p.name || p.id), h("td", { class: "num" }, inr(p.pricePaise)),
-            h("td", { class: "num" }, p.credits), h("td", { class: "num" }, p.freeDaily ?? "—"), h("td", {}, p.liveVoice ? "yes" : "no"))),
-          d.packs.map((p) => h("tr", {}, h("td", {}, "Pack"), h("td", { class: "num" }, inr(p.pricePaise)),
-            h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—"))))))));
+    pageHead("Wallet & Credits", "Credits users spend on replies, voice, pictures and calls; plans and packs they buy.", grant),
+    d.canSell ? null : h("div", { class: "notice warn" }, icon("alert"),
+      h("div", {}, h("b", {}, "Recharges are not on sale yet. "), "Add the Razorpay key, secret and webhook secret to the server to sell plans and packs on the website build.")),
+    h("div", { class: "card", style: "margin-bottom:16px;" },
+      h("div", { class: "card-head" }, h("h3", {}, "Mode ", h("span", { class: "hint" }, "applies to every user"))),
+      h("div", { class: "choice-grid" }, Object.entries(MODE).map(([m, [name, text]]) =>
+        h("button", { class: "choice" + (d.mode === m ? " on" : ""), onclick: () => pickMode(m), "aria-pressed": d.mode === m ? "true" : "false" },
+          h("b", {}, name, d.mode === m ? h("span", { class: "badge accent" }, "Current") : null), h("span", {}, text))))),
+    h("div", { class: "grid kpis-hero" },
+      kpi("Recharge income", inr(t.revenuePaise), `${t.paidOrders} paid · ${t.openOrders} not finished`),
+      kpi("On a paid plan", credits(t.subscribers)),
+      kpi("Credits spent, 30 days", credits(t.spent30d)),
+      kpi("Credits users hold", credits(t.monthlyOutstanding + t.packOutstanding), `${credits(t.packOutstanding)} bought, never lapse`)),
+    d.funnel ? h("div", { class: "card section-gap" },
+      h("div", { class: "card-head" }, h("h3", {}, "From Sign-up to Paying ", h("span", { class: "hint" }, "last 30 days"))),
+      h("div", { class: "strip", style: "box-shadow:none;" },
+        [["Signed up", d.funnel.signups30, `${d.funnel.verified30} verified a number`],
+          ["Used credits", d.funnel.active30, `${d.funnel.welcomes30} got welcome credits`],
+          ["Professional trials", d.funnel.trials30, ""],
+          ["Joined by invite", d.funnel.referrals30, `${d.funnel.referrals} in all`],
+          ["Have paid", d.funnel.buyers, `${d.funnel.repeatBuyers} more than once`]].map(([k, v, sub]) =>
+          h("div", {}, h("div", { class: "k" }, k), h("div", { class: "v" }, credits(v)), sub ? h("div", { class: "sub faint", style: "font-size:12px;" }, sub) : null)))) : null,
+    h("div", { class: "grid two-col section-gap" },
+      h("div", { class: "card table-card" },
+        h("div", { class: "card-head", style: "padding:18px 20px 14px; margin:0;" }, h("h3", {}, "What Things Cost"), editPrices),
+        h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Action"), h("th", { class: "r" }, "Credits"))),
+          h("tbody", {}, Object.entries(d.prices).map(([k, v]) => h("tr", {},
+            h("td", {}, h("div", { style: "font-weight:550;" }, (PRICE_LABEL[k] || [k.replace(/_/g, " ")])[0]),
+              h("div", { class: "sub" }, (PRICE_LABEL[k] || ["", ""])[1])),
+            h("td", { class: "r num", style: "font-weight:600;" }, credits(v))))))),
+      h("div", { class: "card table-card" },
+        h("div", { class: "card-head", style: "padding:18px 20px 14px; margin:0;" }, h("h3", {}, "Plans and Packs ", h("span", { class: "hint" }, "a plan is a 30-day pass"))),
+        h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "r" }, "Price"), h("th", { class: "r" }, "Credits"), h("th", { class: "r" }, "Free a day"), h("th", {}, "Live voice"))),
+          h("tbody", {},
+            d.plans.map((p) => h("tr", {}, h("td", { style: "font-weight:550;" }, p.name || p.id), h("td", { class: "r num" }, inr(p.pricePaise)),
+              h("td", { class: "r num" }, credits(p.credits)), h("td", { class: "r num" }, p.freeDaily != null ? credits(p.freeDaily) : "—"),
+              h("td", {}, p.liveVoice ? h("span", { class: "badge good" }, "Yes") : h("span", { class: "badge neutral" }, "No")))),
+            d.packs.map((p) => h("tr", {}, h("td", {}, h("span", { style: "font-weight:550;" }, "Credit pack"), h("div", { class: "sub" }, "Never expires")), h("td", { class: "r num" }, inr(p.pricePaise)),
+              h("td", { class: "r num" }, credits(p.credits)), h("td", { class: "r faint" }, "—"), h("td", { class: "faint" }, "—")))))))));
 }
 
 /* ------------------------------------------------------------------ */
@@ -2839,29 +3133,31 @@ async function viewSponsored() {
     try { await api(`/sponsored/${encodeURIComponent(slug)}`, { method: "POST", body: { days } }); toast(done); again(); }
     catch (e) { toast(e.message, true); }
   };
-  const add = h("button", { class: "btn sm primary", onclick: () => {
-    const slug = prompt("The listing's page address (the part after /p/):");
-    if (!slug) return;
-    const days = parseInt(prompt("Sponsor for how many days?", "30") || "", 10);
-    if (!Number.isInteger(days) || days < 1) return toast("That is not a number of days.", true);
-    setDays(slug.trim().replace(/^.*\/p\//, ""), days, "Sponsored.");
-  } }, "Sponsor a listing");
+  const add = h("button", { class: "btn primary", onclick: async () => {
+    const v = await formBox("Sponsor a Listing", "It appears first in Professionals Near You when it matches the search and is in range, marked Sponsored.", [
+      { name: "slug", label: "Page address", required: true, placeholder: "dr-kamath-clinic", help: "The part after /p/ in the listing's link, or paste the whole link." },
+      { name: "days", label: "Days", type: "number", value: "30", required: true, min: 1, max: 366 },
+    ], { confirm: "Sponsor", ic: "megaphone",
+      validate: (x) => (!(parseInt(x.days, 10) >= 1 && parseInt(x.days, 10) <= 366) ? "Days must be between 1 and 366." : null) });
+    if (!v) return;
+    setDays(v.slug.replace(/^.*\/p\//, "").replace(/[/?#].*$/, ""), parseInt(v.days, 10), "Sponsored.");
+  } }, icon("plus"), "Sponsor a Listing");
+  const daysLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now()) / 86400000));
   shell("#/sponsored", h("div", {},
-    h("div", { class: "page-head" },
-      h("div", {},
-        h("div", { class: "page-title" }, "Sponsored listings"),
-        h("div", { class: "page-sub" }, "Up to two sponsored listings appear first in Professionals Near You when they match the search and are in range. The app always marks them Sponsored.")),
-      h("div", {}, add)),
+    pageHead("Sponsored Listings", "Paid placement in Professionals Near You. At most two sponsored listings show first, always marked Sponsored in the app.", add),
     h("div", { class: "card table-card" },
-      h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Listing"), h("th", {}, "Kind"), h("th", {}, "City"), h("th", {}, "Sponsored until"), h("th", {}, ""))),
-        h("tbody", {}, d.sponsored.length ? d.sponsored.map((x) => h("tr", {},
-          h("td", {}, h("a", { href: `/p/${x.slug}`, target: "_blank" }, x.displayName || x.slug)),
-          h("td", {}, x.persona), h("td", {}, x.city || "—"),
-          h("td", {}, new Date(x.sponsoredUntil).toLocaleDateString("en-IN")),
-          h("td", {}, h("button", { class: "btn sm", onclick: () => {
-            if (confirm(`Stop sponsoring ${x.displayName || x.slug}?`)) setDays(x.slug, 0, "Sponsorship ended.");
-          } }, "End")))) : h("tr", {}, h("td", { colspan: 5 }, "No listing is sponsored.")))))));
+      d.sponsored.length ? h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Listing"), h("th", {}, "Kind"), h("th", {}, "City"), h("th", {}, "Ends"), h("th", { class: "r" }, ""))),
+        h("tbody", {}, d.sponsored.map((x) => h("tr", {},
+          h("td", {}, h("a", { href: `/p/${x.slug}`, target: "_blank", rel: "noopener", style: "font-weight:600;" }, x.displayName || x.slug),
+            h("div", { class: "sub" }, "/p/" + x.slug)),
+          h("td", {}, h("span", { class: "badge neutral" }, x.persona)),
+          h("td", {}, x.city || "—"),
+          h("td", {}, fmtDate(x.sponsoredUntil), h("div", { class: "sub" }, daysLeft(x.sponsoredUntil) + " days left")),
+          h("td", { class: "r" }, h("button", { class: "btn sm danger", onclick: async () => {
+            if (await confirmBox(`Stop Sponsoring ${x.displayName || x.slug}?`, "It goes back to its normal place in nearby results straight away.", { confirm: "Stop", danger: true })) setDays(x.slug, 0, "Sponsorship ended.");
+          } }, "End")))))) :
+        emptyState("No Sponsored Listings", "Sponsor a doctor's, advocate's or shop's page to show it first nearby.", "megaphone"))));
 }
 
 /* ------------------------------------------------------------------ */
