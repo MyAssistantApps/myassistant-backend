@@ -291,7 +291,7 @@ const NAV = [
   ["Content", [["#/conversations", "Conversations", "chat"], ["#/recordings", "Recordings", "mic"],
     ["#/documents", "Documents", "file"], ["#/video-notes", "Video notes", "video"]]],
   ["Operations", [["#/activity", "Activity", "list"], ["#/outcomes", "Task outcomes", "check"],
-    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"],
+    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"], ["#/sponsored", "Sponsored listings", "flag"],
     ["#/flags", "App updates", "flag"], ["#/debug", "System & debug", "cpu"]]],
 ];
 const NAV_FLAT = NAV.flatMap(([, items]) => items);
@@ -424,6 +424,7 @@ async function render() {
     if (hash.startsWith("#/broadcast")) return await viewBroadcast();
     if (hash.startsWith("#/cashback")) return await viewCashback();
     if (hash.startsWith("#/wallet")) return await viewWallet();
+    if (hash.startsWith("#/sponsored")) return await viewSponsored();
     if (hash.startsWith("#/flags")) return await viewFlags();
     if (hash.startsWith("#/debug")) return await viewDebug();
     return await viewOverview();
@@ -2824,6 +2825,43 @@ async function viewWallet() {
             h("td", { class: "num" }, p.credits), h("td", { class: "num" }, p.freeDaily ?? "—"), h("td", {}, p.liveVoice ? "yes" : "no"))),
           d.packs.map((p) => h("tr", {}, h("td", {}, "Pack"), h("td", { class: "num" }, inr(p.pricePaise)),
             h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—"))))))));
+}
+
+/* ------------------------------------------------------------------ */
+/* Sponsored listings (2026-12-06): paid placement in "near you"        */
+/* ------------------------------------------------------------------ */
+
+async function viewSponsored() {
+  shell("#/sponsored", loading());
+  const d = await api("/sponsored");
+  const again = () => viewSponsored().catch((e) => toast(e.message, true));
+  const setDays = async (slug, days, done) => {
+    try { await api(`/sponsored/${encodeURIComponent(slug)}`, { method: "POST", body: { days } }); toast(done); again(); }
+    catch (e) { toast(e.message, true); }
+  };
+  const add = h("button", { class: "btn sm primary", onclick: () => {
+    const slug = prompt("The listing's page address (the part after /p/):");
+    if (!slug) return;
+    const days = parseInt(prompt("Sponsor for how many days?", "30") || "", 10);
+    if (!Number.isInteger(days) || days < 1) return toast("That is not a number of days.", true);
+    setDays(slug.trim().replace(/^.*\/p\//, ""), days, "Sponsored.");
+  } }, "Sponsor a listing");
+  shell("#/sponsored", h("div", {},
+    h("div", { class: "page-head" },
+      h("div", {},
+        h("div", { class: "page-title" }, "Sponsored listings"),
+        h("div", { class: "page-sub" }, "Up to two sponsored listings appear first in Professionals Near You when they match the search and are in range. The app always marks them Sponsored.")),
+      h("div", {}, add)),
+    h("div", { class: "card table-card" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Listing"), h("th", {}, "Kind"), h("th", {}, "City"), h("th", {}, "Sponsored until"), h("th", {}, ""))),
+        h("tbody", {}, d.sponsored.length ? d.sponsored.map((x) => h("tr", {},
+          h("td", {}, h("a", { href: `/p/${x.slug}`, target: "_blank" }, x.displayName || x.slug)),
+          h("td", {}, x.persona), h("td", {}, x.city || "—"),
+          h("td", {}, new Date(x.sponsoredUntil).toLocaleDateString("en-IN")),
+          h("td", {}, h("button", { class: "btn sm", onclick: () => {
+            if (confirm(`Stop sponsoring ${x.displayName || x.slug}?`)) setDays(x.slug, 0, "Sponsorship ended.");
+          } }, "End")))) : h("tr", {}, h("td", { colspan: 5 }, "No listing is sponsored.")))))));
 }
 
 /* ------------------------------------------------------------------ */

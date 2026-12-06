@@ -411,6 +411,8 @@ async function buildBrief(uid, opts = {}) {
       boxed(datesOf(uid, tz), 2000, []),
       boxed(weatherNoteOf({ lat: opts.lat, lng: opts.lng, city }), 2000, null),
     ]);
+  // ONE Partner Offer a day, only with Personalised Offers on (offers/).
+  const offer = await boxed(require("../offers/engine").dailyOffer(uid, { tzOffsetMin: tz }), 1500, null);
 
   return {
     name: profile?.user?.name ? String(profile.user.name).split(" ")[0] : null,
@@ -432,6 +434,7 @@ async function buildBrief(uid, opts = {}) {
     people_count: people.length,
     headlines,
     screen_time,
+    offer,
   };
 }
 
@@ -484,6 +487,8 @@ function speakBrief(b) {
     );
   }
   if (b.weather_line) bits.push(`Weather: ${b.weather_line}.`);
+  // Last, and said to be a partner offer (the user turned these on).
+  if (b.offer) bits.push(`Partner offer: ${b.offer.title}.${b.offer.reason ? ` ${b.offer.reason}` : ""}`);
   return bits.join(" ");
 }
 

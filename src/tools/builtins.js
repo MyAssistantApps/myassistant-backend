@@ -9598,6 +9598,9 @@ function registerBuiltins() {
   // "Play my morning" and meeting prep (2026-09-30): play_daily_brief and
   // prepare_meeting — src/meetings/tools.js.
   require("../meetings/tools").registerBriefMeetingTools(registry);
+
+  // Offers & Savings (2026-12-06): my_offers, save_offer_interest — src/offers/tools.js.
+  require("../offers/tools").registerOfferTools(registry);
 }
 
 /** "in 2 hours", "tomorrow", "on Friday" — spoken, not ISO. */

@@ -357,6 +357,8 @@ app.use("/finance", appAuth, require("./routes/finance").router);
 app.use("/brief", appAuth, require("./routes/brief"));
 // EVERYDAY SERVICES (2026-11-04): partner links with our affiliate tracking.
 app.use("/go", appAuth, require("./routes/go"));
+// OFFERS & SAVINGS (2026-12-06): consent, "what we know", Partner Offers.
+app.use("/offers", appAuth, perUserLimit, require("./offers/routes"));
 // Cashback (2026-11-27): the affiliate network's purchase reports come in
 // without a sign-in (a secret in the URL), the user's own view with one.
 // The wallet (2026-11-28): credits by plan, recharges, what things cost.

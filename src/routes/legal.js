@@ -14,7 +14,7 @@
  */
 const router = require("express").Router();
 
-const EFFECTIVE = "3 December 2026";
+const EFFECTIVE = "6 December 2026";
 const CONTACT = "myassistant658@gmail.com";
 const ENTITY = "MyAssistant";
 // The company that provides MyAssistant (the data fiduciary under the DPDP Act).
@@ -78,12 +78,14 @@ const PRIVACY = `
 <tr><td>Finance items you enter</td><td>EMIs, incomes and expenses you type or dictate, so the assistant can help you plan. We never connect to your bank and never see account credentials.</td></tr>
 <tr><td>Reminders, promises, personal facts, agent messages</td><td>The assistant's memory of what you asked it to remember and deliver.</td></tr>
 <tr><td>Device push token</td><td>To deliver notifications (e.g. a message from a family member's assistant).</td></tr>
+<tr><td>Offer interests (optional)</td><td>Only if you turn on Personalised Offers: the shopping interests you add (for example "running shoes" or "travel"), or ask the assistant to save, so we can pick Partner Offers for you. See section 2c.</td></tr>
 </table>
 
 <h2>2. What we do NOT do</h2>
 <ul>
 <li>We do not sell or rent your personal data to anyone.</li>
-<li>We do not show advertising and do not share data with advertisers or data brokers.</li>
+<li>We do not share your personal data with advertisers, affiliate networks or data brokers. Partner Offers (section 2c) are chosen on our own servers; stores only learn that a visit came from MyAssistant.</li>
+<li>We never use health, medicines, religion, caste, politics, sexuality, detailed finances or anything about children to choose offers, and we never personalise offers for medicines or insurance.</li>
 <li>We do not read your messages, files or location in the background. Data flows only when a feature you invoked needs it, apart from the contact upload you agreed to (section 1).</li>
 <li>We do not use your conversations, recordings, documents or connected apps to train AI models. Our team reviews conversations and recordings only if you turn on "Help improve the assistant".</li>
 </ul>
@@ -93,6 +95,17 @@ const PRIVACY = `
 
 <h2>2b. Public pages for professionals</h2>
 <p>Doctors, advocates and businesses can choose to publish a public page (name, practice or business name, address and map location, phone, photo, description and posts). Nothing is public until they publish it, and they can take it down at any time. Published pages can be found by other users nearby and by search engines. If you send a booking request from such a page, your name, phone number and message go only to that professional.</p>
+
+<h2>2c. Partner Offers and Personalised Offers (optional)</h2>
+<p>The app shows offers from partner stores, such as shopping, travel and gift stores. Every one is marked <strong>Partner Offer</strong>, because we may earn a commission when you buy, at no extra cost to you. Paid placements in "Professionals near you" are marked <strong>Sponsored</strong>.</p>
+<p><strong>Personalised Offers is off until you turn it on</strong> under Offers &amp; Savings. When it is off, everyone sees the same partner stores and nothing about you is used. When it is on:</p>
+<ul>
+<li>We use the interests you add or ask the assistant to save, and the birthdays and anniversaries you asked the assistant to remember (for example, a gift store a few days before a birthday).</li>
+<li>The matching happens on our servers. Stores and affiliate networks never receive your name, phone number, email or interests, only an anonymous click reference when you open an offer, so they can tell us about a purchase.</li>
+<li>Your daily briefing may include one Partner Offer a day, always introduced as a partner offer.</li>
+<li>Everything we use is listed under <strong>What We Know About You</strong>, where you can delete any item or all of them.</li>
+<li>Turning it off deletes your offer interests straight away. Your choice and the notice you saw are recorded as proof of consent.</li>
+</ul>
 
 <h2>3. Processors we rely on</h2>
 <p>MyAssistant uses a small number of service providers to function. They receive only what the feature requires, and only to provide the service to you:</p>
@@ -106,7 +119,7 @@ const PRIVACY = `
 <tr><td>Maps, weather and search (OpenStreetMap Nominatim, Google Maps geocoding, Open-Meteo, Brave Search, SerpAPI)</td><td>Your approximate location or the place you name, and your search query, to find places, weather, news and answers. Your name and account are not sent.</td></tr>
 <tr><td>Market and news data (Yahoo Finance, Google News)</td><td>Market prices and headlines. Only the query is sent.</td></tr>
 <tr><td>Razorpay (payments)</td><td>Processing payments you make, if paid features are offered outside Google Play.</td></tr>
-<tr><td>Shopping partners and affiliate networks (Amazon Associates, Cuelinks and the stores they serve)</td><td>When you open a store link from the app, the store and the network see that the visit came from MyAssistant and may pay us a commission on purchases. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
+<tr><td>Shopping partners and affiliate networks (Amazon Associates, Cuelinks and other affiliate networks, and the stores they serve)</td><td>When you open a store link or a Partner Offer from the app, the store and the network see that the visit came from MyAssistant, with an anonymous click reference, and may pay us a commission on purchases. They do not receive your name, contact details or interests. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
 </table>
 
 <h2>4. Storage and security</h2>
@@ -165,7 +178,7 @@ const TERMS = `
 <p>Documents, notes, finance entries and other content you save remain yours. You grant us only the licence needed to store and process them to provide the service to you. Images and drafts the assistant generates for you are yours to use; you are responsible for how you use them.</p>
 
 <h2>7. Fees and shopping links</h2>
-<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links in the app may earn us a commission from the store at no extra cost to you. As an Amazon Associate, we earn from qualifying purchases.</p>
+<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links and offers marked Partner Offer may earn us a commission from the store at no extra cost to you; listings marked Sponsored are paid placements. Offers, prices and cashback are set by the stores and may change; the store is responsible for what it sells. As an Amazon Associate, we earn from qualifying purchases.</p>
 
 <h2>8. Liability</h2>
 <p>The service is provided "as is". To the maximum extent permitted by law, ${ENTITY} is not liable for indirect or consequential losses, or for outcomes of acting on AI-generated output contrary to Section 3. Our total liability for any claim is limited to the amount you paid us in the 12 months before the claim (or ₹1,000 if you paid nothing). Nothing in these terms limits liability that cannot be limited under law.</p>
