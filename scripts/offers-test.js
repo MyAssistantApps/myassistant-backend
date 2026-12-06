@@ -91,10 +91,11 @@ async function test(name, fn) {
   await db.init();
   await store.migrate();
   const tag = String(Date.now()).slice(-7);
+  let seq = 10;
   const mkUser = async (name) => Number((await db.one(
     `INSERT INTO users (email, name, phone_number, phone_verified_at, persona, profession, created_at)
      VALUES ($1,$2,$3,$4,'personal','',$4) RETURNING id`,
-    [`of-${tag}-${name}@example.test`, name, `+9197${tag}${String(Math.floor(Math.random() * 90) + 10)}`, Date.now()])).id);
+    [`of-${tag}-${name}@example.test`, name, `+9197${tag}${seq++}`, Date.now()])).id);
   const person = async (uid, name, kind, month, day) => {
     const c = await db.one(
       `INSERT INTO clients (user_id, name, kind, created_at, updated_at) VALUES ($1,$2,$3,$4,$4) RETURNING id`,
