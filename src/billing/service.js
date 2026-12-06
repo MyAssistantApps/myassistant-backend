@@ -161,6 +161,34 @@ async function allowed(userId, action) {
   return { ok: true };
 }
 
+/* ---------------- the phone's own voice (owner, 2026-12-05) ----------------
+ * People without an active plan hear replies in the phone's own
+ * text-to-speech (free) instead of the cloud speech model. FREE_VOICE (or
+ * the billing setting "free_voice"): "unpaid" (the default) = no paid plan
+ * or out of credits; "exhausted" = only out of credits; "off" = nobody. */
+const FREE_VOICE_MODES = new Set(["off", "unpaid", "exhausted"]);
+async function freeVoiceMode() {
+  const set = (await store.settings()).get("free_voice");
+  if (FREE_VOICE_MODES.has(set)) return set;
+  const env = String(process.env.FREE_VOICE || "unpaid").trim().toLowerCase();
+  return FREE_VOICE_MODES.has(env) ? env : "unpaid";
+}
+
+async function usesDeviceVoice(userId) {
+  try {
+    if (!userId) return false;
+    const fv = await freeVoiceMode();
+    if (fv === "off") return false;
+    const b = await balance(userId);
+    const out = b.total < 1;
+    if (fv === "exhausted") return out;
+    return out || !b.plan || b.plan.id === "free";
+  } catch (e) {
+    console.warn("wallet: phone-voice check failed:", e.message);
+    return false;
+  }
+}
+
 /* ---------------- what the phone shows ---------------- */
 async function summary(userId) {
   const m = await mode();
@@ -302,6 +330,7 @@ async function grant(userId, { plan, credits, days, note }) {
 }
 
 module.exports = {
+  usesDeviceVoice, freeVoiceMode,
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
   summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
 };
