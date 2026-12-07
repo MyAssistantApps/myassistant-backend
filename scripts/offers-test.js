@@ -4,11 +4,13 @@
  * Part 1 (always): sensitive topics are refused, days to a birthday, the
  * policy says what the feature does, sponsored listings move up at most two.
  *
- * Part 2 (only with DATABASE_URL, against a THROWAWAY database): consent is
- * off until given and recorded as proof; interests need consent; turning it
- * off deletes them; offers without consent use nothing personal; a
- * birthday soon becomes a gift offer but a patient's never does; every
- * offer is labelled; the briefing's one offer; and the HTTP routes.
+ * Part 2 (only with DATABASE_URL, against a THROWAWAY database):
+ * Personalised Offers is on by default and a turn-off is recorded and
+ * honoured; interests are learned from what the user says and adds to the
+ * shopping list, and a deleted one is never learned again; each offer opens
+ * a search for its item; turning it off deletes them; a birthday soon
+ * becomes a gift offer but a patient's never does; only personal offers are
+ * shown; the briefing's one offer; and the HTTP routes.
  */
 const hasDb = Boolean(process.env.DATABASE_URL);
 process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@localhost:5432/test";
@@ -20,7 +22,8 @@ const express = require("express");
 
 const store = require("../src/offers/store");
 const engine = require("../src/offers/engine");
-const { guide } = require("../src/offers/guide");
+const learn = require("../src/offers/learn");
+const merchants = require("../src/affiliate/merchants");
 
 let passed = 0;
 async function test(name, fn) {
@@ -51,17 +54,32 @@ async function test(name, fn) {
     assert.strictEqual(engine.daysUntil(12, 30, now, 330), 364);
   });
 
-  await test("the guide lists every way to save, and each item can be opened", () => {
-    const g = guide({ cashbackOn: true, walletOn: true });
-    const ids = g.map((x) => x.id);
-    for (const id of ["cashback", "price_compare", "gifts", "trips", "bills", "daily_deal", "local", "invite"]) {
-      assert.ok(ids.includes(id), id);
+  await test("interests are read from what the user says", () => {
+    const cases = [
+      ["I want to buy running shoes under 3000", "fashion", "Running Shoes"],
+      ["I'm looking for a 1.5 ton AC for my bedroom", "electronics", "1.5 Ton AC"],
+      ["compare prices for an air fryer", "home", "Air Fryer"],
+      ["planning a trip to Goa next month", "travel", "Goa"],
+      ["I need a new laptop", "electronics", "Laptop"],
+      ["suggest a good perfume for my husband", "beauty", "Perfume"],
+    ];
+    for (const [text, topic, detail] of cases) {
+      assert.deepStrictEqual(learn.fromText(text), { topic, detail }, text);
     }
-    for (const x of g) {
-      assert.ok(x.title && x.body, x.id);
-      assert.ok(["screen", "ask"].includes(x.action.kind), x.id);
+    for (const text of ["I want to sleep", "what's the weather", "I need medicines for diabetes",
+      "book a cab", "I want to buy baby clothes", "remind me to call mom", "I need a loan"]) {
+      assert.strictEqual(learn.fromText(text), null, text);
     }
-    assert.match(guide({ cashbackOn: false }).find((x) => x.id === "cashback").body, /being set up/);
+  });
+
+  await test("an affiliate link for the item itself is made for each store", () => {
+    const myntra = merchants.BY_ID.get("myntra");
+    assert.strictEqual(merchants.searchUrl(myntra, "running shoes"),
+      "https://www.myntra.com/running-shoes?rawQuery=running%20shoes");
+    // The tracking is added around exactly that search.
+    const t = merchants.trackedUrl(myntra, merchants.searchUrl(myntra, "running shoes"));
+    assert.match(t.url, /running/);
+    assert.strictEqual(merchants.searchUrl(merchants.BY_ID.get("uber"), "anything"), null);
   });
 
   await test("the privacy policy describes Partner Offers, consent and what stores never get", async () => {
@@ -71,9 +89,9 @@ async function test(name, fn) {
     try {
       const html = await (await fetch(`http://127.0.0.1:${server.address().port}/legal/privacy`)).text();
       assert.match(html, /Partner Offer/);
-      assert.match(html, /Personalised Offers is off until you turn it on/);
+      assert.match(html, /Personalised Offers is on unless you turn it off/);
+      assert.match(html, /An interest you delete is not learned again/);
       assert.match(html, /never receive your name, phone number, email or interests/);
-      assert.match(html, /What We Know About You/);
       assert.doesNotMatch(html, /We do not show advertising/);
       assert.match(html, /Sponsored/);
     } finally {
@@ -95,7 +113,7 @@ async function test(name, fn) {
   const mkUser = async (name) => Number((await db.one(
     `INSERT INTO users (email, name, phone_number, phone_verified_at, persona, profession, created_at)
      VALUES ($1,$2,$3,$4,'personal','',$4) RETURNING id`,
-    [`of-${tag}-${name}@example.test`, name, `+9197${tag}${seq++}`, Date.now()])).id);
+    [`of-${tag}-${name}@example.test`, name, `+9197${tag}${String(seq++).padStart(2, "0")}`, Date.now()])).id);
   const person = async (uid, name, kind, month, day) => {
     const c = await db.one(
       `INSERT INTO clients (user_id, name, kind, created_at, updated_at) VALUES ($1,$2,$3,$4,$4) RETURNING id`,
@@ -110,29 +128,36 @@ async function test(name, fn) {
 
   const a = await mkUser("asha");
 
-  await test("consent is off until the user says yes", async () => {
-    assert.strictEqual((await store.consent(a)).personal, null);
-    assert.strictEqual(await store.allowed(a), false);
+  await test("Personalised Offers is on by default", async () => {
+    const c = await store.consent(a);
+    assert.strictEqual(c.personal, true);
+    assert.strictEqual(c.byDefault, true);
+    assert.strictEqual(await store.allowed(a), true);
   });
 
-  await test("an interest cannot be saved without consent", async () => {
-    await assert.rejects(store.addInterest(a, { topic: "fashion", detail: "sarees" }), store.InterestError);
+  await test("only personal offers are shown, never a general list of stores", async () => {
+    const z = await mkUser("zero");
+    const r = await engine.forUser(z);
+    assert.deepStrictEqual(r.offers, [], "nothing known yet: nothing shown");
+    assert.ok((await engine.forUser(z, { general: true })).offers.length > 0, "the assistant may still list stores");
   });
 
-  await test("without consent, offers use nothing about the person, and every one is a Partner Offer", async () => {
+  await test("turned off: nothing is learned or shown, and the choice is recorded", async () => {
+    const o = await mkUser("offuser");
+    await store.setConsent(o, false, { source: "offers_screen", appBuild: 260 });
+    assert.strictEqual(await store.allowed(o), false);
+    assert.strictEqual(await learn.fromTurn(o, "I want to buy running shoes"), null);
+    await assert.rejects(store.addInterest(o, { topic: "fashion", detail: "sarees" }), store.InterestError);
+    await person(o, "Ravi", "other", ...inDays(2));
+    assert.deepStrictEqual((await engine.forUser(o)).offers, []);
+    assert.strictEqual(await engine.dailyOffer(o), null);
+    const ev = await db.one(`SELECT * FROM consent_events WHERE user_id = $1 AND kind = 'personal_offers' ORDER BY id DESC`, [o]);
+    assert.strictEqual(Number(ev.value), 0);
+    assert.strictEqual(Number(ev.app_build), 260);
+  });
+
+  await test("turning it back on is recorded with the notice version", async () => {
     await person(a, "Ravi", "other", ...inDays(2));
-    const r = await engine.forUser(a);
-    assert.strictEqual(r.personal, false);
-    assert.ok(r.offers.length > 0);
-    for (const o of r.offers) {
-      assert.strictEqual(o.label, "Partner Offer");
-      assert.strictEqual(o.personal, false);
-      assert.ok(!["Medicines", "Insurance"].includes(o.merchant.category), o.merchant.id);
-    }
-    assert.strictEqual(await engine.dailyOffer(a), null);
-  });
-
-  await test("turning it on is recorded with the notice version as proof", async () => {
     await store.setConsent(a, true, { source: "offers_screen", appBuild: 260 });
     assert.strictEqual(await store.allowed(a), true);
     const ev = await db.one(`SELECT * FROM consent_events WHERE user_id = $1 AND kind = 'personal_offers' ORDER BY id DESC`, [a]);
@@ -168,10 +193,37 @@ async function test(name, fn) {
     await assert.rejects(store.addInterest(a, { topic: "fashion", detail: "maternity wear for pregnancy" }), store.InterestError);
     await assert.rejects(store.addInterest(a, { topic: "medicines" }), store.InterestError);
     const r = await engine.forUser(a);
-    const o = r.offers.find((x) => x.key.startsWith("interest:fashion:"));
+    const o = r.offers.find((x) => x.key === `interest:${i.id}`);
     assert.ok(o, "a fashion offer");
     assert.strictEqual(o.merchant.category, "Fashion");
-    assert.match(o.reason, /Sarees/);
+    assert.strictEqual(o.title, "Sarees");
+    assert.ok(o.target.includes("sarees") || o.target.includes("Sarees"), o.target);
+    assert.ok(r.offers.every((x) => x.personal && x.label === "Partner Offer"));
+  });
+
+  await test("learned automatically from the assistant and the shopping list, newest first", async () => {
+    const u = await mkUser("learner");
+    const got = await learn.fromTurn(u, "I want to buy running shoes under 3000");
+    assert.strictEqual(got.source, "auto");
+    await learn.fromItems(u, [{ name: "Bluetooth speaker", category: "electronics_accessories" },
+      { name: "Milk", category: "dairy_eggs" }]);
+    const list = await store.interests(u);
+    assert.deepStrictEqual(list.map((x) => x.detail), ["Bluetooth Speaker", "Running Shoes"]);
+    const offers = (await engine.forUser(u)).offers;
+    assert.strictEqual(offers[0].title, "Bluetooth Speaker");
+    assert.match(offers[1].reason, /mentioned Running Shoes/);
+    assert.ok(offers.every((x) => x.target.startsWith("https://")), "each opens a search for its item");
+  });
+
+  await test("an interest the user deletes is never learned again", async () => {
+    const u = await mkUser("deleter");
+    const i = await learn.fromTurn(u, "I'm looking for a gaming laptop");
+    assert.ok(await store.removeInterest(u, i.id));
+    assert.strictEqual(await learn.fromTurn(u, "I'm looking for a gaming laptop"), null);
+    assert.deepStrictEqual(await store.interests(u), []);
+    // Unless they add it back themselves.
+    await store.addInterest(u, { topic: "electronics", detail: "Gaming Laptop" });
+    assert.strictEqual((await store.interests(u)).length, 1);
   });
 
   await test("the briefing carries one offer and says it is a partner offer", async () => {
@@ -202,15 +254,13 @@ async function test(name, fn) {
     try {
       let r = await call("GET", "/");
       assert.strictEqual(r.status, 200);
-      assert.strictEqual(r.j.consent.personal, null);
+      assert.strictEqual(r.j.consent.personal, true);
+      assert.strictEqual(r.j.consent.byDefault, true);
       assert.strictEqual(r.j.notice.version, store.NOTICE_VERSION);
-      assert.ok(r.j.guide.length >= 8 && r.j.offers.length > 0 && r.j.topics.length > 5);
-      r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
-      assert.strictEqual(r.status, 409, "no interest before consent");
+      assert.strictEqual(r.j.guide, undefined, "no guide: personal things only");
+      assert.deepStrictEqual(r.j.offers, []);
       r = await call("PUT", "/consent", { on: true, noticeVersion: "old" });
       assert.strictEqual(r.status, 400);
-      r = await call("PUT", "/consent", { on: true, noticeVersion: store.NOTICE_VERSION });
-      assert.strictEqual(r.j.personal, true);
       r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
       assert.strictEqual(r.status, 200);
       const id = r.j.interest.id;
@@ -221,6 +271,11 @@ async function test(name, fn) {
       assert.strictEqual(r.status, 200);
       r = await call("DELETE", `/interests/${id}`);
       assert.strictEqual(r.status, 404);
+      r = await call("PUT", "/consent", { on: false, noticeVersion: store.NOTICE_VERSION });
+      assert.strictEqual(r.j.personal, false);
+      r = await call("GET", "/");
+      assert.strictEqual(r.j.consent.byDefault, false);
+      assert.deepStrictEqual(r.j.interests, []);
       const other = await fetch(base + "/interests", { headers: { "x-test-user": "" } });
       assert.strictEqual(other.status, 401);
     } finally {
