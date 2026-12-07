@@ -1,0 +1,167 @@
+/**
+ * A PHOTO OF THE THING ITSELF on every offer card (owner, 2026-12-07: "I
+ * would like to see an actual image of a shoe ... even for a 1.5 ton AC").
+ *
+ * Automatic and shared: the first time anyone's interest names an item
+ * ("running shoes"), a clean studio product photo of it is made once
+ * (services/imagegen: OpenAI first, the keyless provider last), saved under
+ * DATA_DIR/offer-images and reused for every user who wants the same item.
+ * Until it exists the card shows without a photo; the next load has it.
+ *
+ * Nothing personal is in a photo or its address: the file name is a hash
+ * of the item's words, and the picture is of the item alone (no people, no
+ * logo, no text). The app marks it as a representative image.
+ *
+ * Bounded: one picture at a time, at most OFFER_IMAGES_PER_DAY (default
+ * 150) new pictures a day, and an item that failed is tried again after an
+ * hour, not on every load.
+ */
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+
+const DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, "..", "..", "data"), "offer-images");
+const PATH_PREFIX = "/offer-img/";
+const RETRY_MS = 60 * 60_000;
+
+function perDay() {
+  const n = Number(process.env.OFFER_IMAGES_PER_DAY);
+  return Number.isFinite(n) && n >= 0 ? n : 150;
+}
+
+function norm(item) {
+  return String(item || "").toLowerCase().replace(/[^a-z0-9.]+/g, " ").trim().slice(0, 80);
+}
+
+/** The file name for an item of a topic: a hash, so nothing readable. */
+function keyOf(item, topic = "") {
+  const n = norm(item);
+  if (!n) return "";
+  return crypto.createHash("sha1").update(`${topic}|${n}`).digest("hex").slice(0, 24);
+}
+
+function fileOf(key) {
+  return path.join(DIR, `${key}.jpg`);
+}
+
+/** What the picture should show, by kind: a product, a place or a gift. */
+function promptFor(item, topic) {
+  const what = norm(item);
+  if (topic === "travel") {
+    return `A beautiful, bright travel photograph of ${what}, a famous scenic view, golden hour, ` +
+      "vivid natural colours, no people in focus, no text, no watermark.";
+  }
+  if (topic === "gifts") {
+    return `A premium studio photo of ${what === "gift" ? "a wrapped gift box with a bouquet of flowers" : what}, ` +
+      "on a soft pastel seamless background, soft shadow, no text, no logo.";
+  }
+  if (topic === "movies") {
+    return `A cinematic photo of ${what}: a cinema hall with warm lights and a big screen, no text, no logo.`;
+  }
+  return `A professional e-commerce studio product photograph of ${what}: one ${what}, centred, ` +
+    "on a clean light grey seamless background with a soft shadow, sharp focus, true colours, " +
+    "no people, no hands, no text, no logo, no brand name, no watermark.";
+}
+
+const failedAt = new Map();
+const queue = [];
+const queued = new Set();
+let running = false;
+let day = "";
+let madeToday = 0;
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** The picture's path for an item, or "" when there is none yet. */
+function pathFor(item, topic = "") {
+  const key = keyOf(item, topic);
+  if (!key) return "";
+  try {
+    if (fs.existsSync(fileOf(key))) return `${PATH_PREFIX}${key}.jpg`;
+  } catch (_) { /* none */ }
+  return "";
+}
+
+/**
+ * Pictures are made only where a keyed image provider exists (OpenAI on
+ * live and dev), or a test stubbed the maker: CI and local runs never
+ * reach out to the keyless one in the background.
+ */
+let stubbed = false;
+function canMake() {
+  if (stubbed) return true;
+  try {
+    return require("../services/imagegen").providerOrder("photo").length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Asks for a picture to be made, in the background, if there is none. */
+function want(item, topic = "") {
+  if (!canMake()) return false;
+  const key = keyOf(item, topic);
+  if (!key || queued.has(key) || pathFor(item, topic)) return false;
+  if (Date.now() - (failedAt.get(key) || 0) < RETRY_MS) return false;
+  queued.add(key);
+  queue.push({ key, item, topic });
+  setImmediate(drain);
+  return true;
+}
+
+/** Test seam: replaced by a stub in tests. */
+let generate = (prompt) => require("../services/imagegen").generateImage(prompt, {
+  aspect: "square", purpose: "photo", target: { width: 720, height: 720 },
+});
+
+async function drain() {
+  if (running) return;
+  running = true;
+  try {
+    while (queue.length) {
+      if (day !== today()) { day = today(); madeToday = 0; }
+      if (madeToday >= perDay()) { queue.length = 0; queued.clear(); break; }
+      const job = queue.shift();
+      try {
+        const out = await generate(promptFor(job.item, job.topic));
+        if (!out || !out.buffer || !out.buffer.length) throw new Error("no picture");
+        fs.mkdirSync(DIR, { recursive: true });
+        const tmp = `${fileOf(job.key)}.tmp`;
+        fs.writeFileSync(tmp, out.buffer);
+        fs.renameSync(tmp, fileOf(job.key));
+        madeToday++;
+      } catch (e) {
+        failedAt.set(job.key, Date.now());
+        console.warn("offer image:", e.message);
+      } finally {
+        queued.delete(job.key);
+      }
+    }
+  } finally {
+    running = false;
+  }
+}
+
+/** GET /offer-img/<key>.jpg — public: the pictures hold nothing personal. */
+function router() {
+  const r = require("express").Router();
+  r.get("/:file", (req, res) => {
+    const m = /^([a-f0-9]{24})\.jpg$/.exec(String(req.params.file));
+    if (!m) return res.status(404).end();
+    const f = fileOf(m[1]);
+    if (!fs.existsSync(f)) return res.status(404).end();
+    res.set("Cache-Control", "public, max-age=604800, immutable");
+    res.type("jpg").sendFile(f);
+  });
+  return r;
+}
+
+module.exports = {
+  keyOf, pathFor, want, promptFor, router, drain, DIR, PATH_PREFIX,
+  _setGenerate: (fn) => { generate = fn; stubbed = true; },
+  /** Tests: resolves once nothing is queued or being made. */
+  _idle: async () => { while (running || queue.length) await new Promise((r) => setTimeout(r, 5)); },
+  _reset: () => { failedAt.clear(); queue.length = 0; queued.clear(); madeToday = 0; },
+};

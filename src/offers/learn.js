@@ -114,7 +114,14 @@ function fromText(text) {
 function fromTurn(userId, text) {
   const hit = fromText(text);
   if (!hit) return Promise.resolve(null);
-  return store.addInterest(userId, { ...hit, source: "auto" }).catch(() => null);
+  return store.addInterest(userId, { ...hit, source: "auto" })
+    .then((i) => { picture(i); return i; })
+    .catch(() => null);
+}
+
+/** Its photo starts now, so the card has it by the time Home opens. */
+function picture(i) {
+  try { if (i && i.detail) require("./images").want(i.detail, i.topic); } catch (_) {}
 }
 
 /** Non-grocery items added to the shopping list. */
@@ -126,7 +133,9 @@ async function fromItems(userId, items) {
     const detail = title(tidy(`${it.name || ""}`));
     if (!detail || store.sensitive(`${it.name} ${it.details || ""}`)) continue;
     try {
-      out.push(await store.addInterest(userId, { topic, detail, source: "auto" }));
+      const i = await store.addInterest(userId, { topic, detail, source: "auto" });
+      picture(i);
+      out.push(i);
     } catch (_) { /* off, refused or a repeat: nothing to learn */ }
   }
   return out;
