@@ -4,7 +4,8 @@
  *
  * Automatic and shared: the first time anyone's interest names an item
  * ("running shoes"), a clean studio product photo of it is made once
- * (services/imagegen: OpenAI first, the keyless provider last), saved under
+ * (services/imagegen, keyed providers only: the keyless one stamps its name
+ * on the picture), saved under
  * DATA_DIR/offer-images and reused for every user who wants the same item.
  * Until it exists the card shows without a photo; the next load has it.
  *
@@ -113,7 +114,7 @@ function want(item, topic = "") {
 
 /** Test seam: replaced by a stub in tests. */
 let generate = (prompt) => require("../services/imagegen").generateImage(prompt, {
-  aspect: "square", purpose: "photo", target: { width: 720, height: 720 },
+  aspect: "square", purpose: "photo", target: { width: 720, height: 720 }, keyless: false,
 });
 
 async function drain() {
