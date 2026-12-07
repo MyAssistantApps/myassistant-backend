@@ -1,11 +1,14 @@
 /**
  * WHICH OFFERS TO SHOW — matched on our server, never sent out.
  *
- * Without consent: partner stores only, the same for everyone (nothing
- * about the person is used). With consent ("Personalised Offers" on):
+ * FOR YOU ONLY (owner, 2026-12-07: "just personal things is enough"): the
+ * Offers screen and the home cards show the person's own offers and
+ * nothing else. With Personalised Offers on (the default):
  *   - a birthday or anniversary in the next 7 days → a gift store, with
  *     the reason shown ("Ravi's birthday is in 3 days");
- *   - the interests in "What We Know" → stores of that kind.
+ *   - each interest (learned automatically or added) → the best store for
+ *     it, opened on a search for THAT item ("running shoes" at Myntra):
+ *     `target`, which /go/<store>?url= wraps in our tracking.
  * Every offer carries label "Partner Offer" and opens through /go/<store>,
  * so the store and network see only an anonymous click id.
  *
@@ -21,13 +24,29 @@ const GIFT_STORES = ["fnp", "igp"];
 /** People who belong to a practice, not to the user's own life. */
 const PRACTICE_KINDS = ["patient", "client", "customer", "student", "lead"];
 
-function card(m, { key, title, body, reason = "", personal = false, cashback = false }) {
+function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "" }) {
   return {
-    key, label: LABEL, personal, title, body, reason,
+    key, label: LABEL, personal, title, body, reason, topic,
     merchant: { id: m.id, name: m.name, color: m.color || "", category: m.category },
     cashback,
+    // A search on the store's own site for this item; the app opens it
+    // through /go/<store>?url= so our tracking is added on the server.
+    target: target || "",
   };
 }
+
+/** Which stores suit a topic first (all must also be in its categories). */
+const PREFER = {
+  electronics: ["amazon", "flipkart", "croma", "reliancedigital"],
+  home: ["amazon", "flipkart"],
+  books: ["amazon", "flipkart"],
+  sports: ["amazon", "flipkart", "myntra"],
+  vehicles: ["amazon", "flipkart"],
+  fashion: ["myntra", "ajio", "amazonfashion", "tatacliq"],
+  beauty: ["nykaa", "purplle"],
+  travel: ["booking", "makemytrip", "goibibo"],
+  gifts: ["fnp", "igp"],
+};
 
 /** Days from today (local) to the next month/day; 0 = today. */
 function daysUntil(month, day, now, tzOffsetMin) {
@@ -68,13 +87,21 @@ async function cashbackStores() {
   }
 }
 
-/** Stores of these categories, earning ones first, cashback ones before those. */
-function storesIn(categories, cb) {
+/**
+ * Stores of these categories, best first: cashback, then earning, then
+ * able to search for the item, then the topic's usual stores.
+ */
+function storesIn(categories, cb, { topic = "", detail = "" } = {}) {
   const cats = new Set(categories);
+  const pref = PREFER[topic] || [];
+  const rank = (id) => (pref.includes(id) ? pref.indexOf(id) : pref.length);
   return merchants.MERCHANTS
     .filter((m) => cats.has(m.category) && !NEVER_PERSONAL.has(m.category))
-    .map((m) => ({ m, earns: merchants.trackedUrl(m).tracked, cb: cb.has(m.id) }))
-    .sort((a, b) => (b.cb - a.cb) || (b.earns - a.earns))
+    .map((m) => ({
+      m, earns: merchants.trackedUrl(m).tracked, cb: cb.has(m.id),
+      search: Boolean(detail && merchants.searchUrl(m, detail)),
+    }))
+    .sort((a, b) => (b.cb - a.cb) || (b.earns - a.earns) || (b.search - a.search) || (rank(a.m.id) - rank(b.m.id)))
     .map((x) => x.m);
 }
 
@@ -82,7 +109,7 @@ function storesIn(categories, cb) {
  * The offers for one person, best first, at most [limit].
  * { personal: bool, offers: [...] }
  */
-async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 8 } = {}) {
+async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10, general = false } = {}) {
   const uid = Number(userId);
   const personal = await store.allowed(uid);
   const cb = await cashbackStores();
@@ -99,31 +126,38 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 8 
       const m = merchants.BY_ID.get(GIFT_STORES[out.length % GIFT_STORES.length]);
       if (!m) continue;
       push(card(m, {
-        key: `date:${d.name}:${d.label}`, personal: true, cashback: cb.has(m.id),
+        key: `date:${d.name}:${d.label}`, personal: true, cashback: cb.has(m.id), topic: "gifts",
         title: `A Gift for ${d.name}`,
-        body: `Flowers, cakes and gifts from ${m.name}, delivered on the day.`,
+        body: `On ${m.name}`,
         reason: `${d.name}'s ${d.label} is ${when(d.days)}.`,
+        target: merchants.searchUrl(m, `${d.label} gifts`) || "",
       }));
     }
     for (const i of await store.interests(uid)) {
       const topic = store.TOPICS[i.topic];
       if (!topic) continue;
-      const m = storesIn(topic.categories, cb).find((s) => !seen.has(`interest:${i.topic}:${s.id}`));
+      const m = storesIn(topic.categories, cb, { topic: i.topic, detail: i.detail })[0];
       if (!m) continue;
+      const what = i.detail || topic.name;
       push(card(m, {
-        key: `interest:${i.topic}:${m.id}`, personal: true, cashback: cb.has(m.id),
-        title: i.detail ? `${i.detail} at ${m.name}` : `${topic.name} at ${m.name}`,
-        body: cb.has(m.id) ? `Shop at ${m.name} from the app and earn cashback.` : `Browse ${m.name} from the app.`,
-        reason: `You told us you are interested in ${i.detail || topic.name.toLowerCase()}.`,
+        key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic,
+        title: what,
+        body: cb.has(m.id) ? `On ${m.name}, with cashback` : `On ${m.name}`,
+        reason: i.source === "auto"
+          ? `Because you mentioned ${what}`
+          : `Because you are interested in ${what}`,
+        target: (i.detail && merchants.searchUrl(m, i.detail)) || "",
       }));
     }
   }
 
-  // The same for everyone: stores that earn, cashback first.
-  const general = merchants.MERCHANTS
+  if (!general) return { personal, offers: out };
+  // The same for everyone (the assistant's my_offers only, when nothing
+  // personal is known): stores that earn, cashback first.
+  const everyone = merchants.MERCHANTS
     .filter((m) => !NEVER_PERSONAL.has(m.category) && merchants.trackedUrl(m).tracked)
     .sort((a, b) => cb.has(b.id) - cb.has(a.id));
-  for (const m of general) {
+  for (const m of everyone) {
     push(card(m, {
       key: `store:${m.id}`, cashback: cb.has(m.id),
       title: `Shop at ${m.name}`,

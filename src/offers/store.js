@@ -2,9 +2,10 @@
  * PERSONALISED OFFERS — consent and "what we know" (owner, 2026-12-06).
  *
  * The owner's four rules, enforced here:
- *  1. CONSENT SEPARATELY. offer_prefs.personal is NULL (never asked) or
- *     0 until the user turns it on; the choice and the notice they saw are
- *     written to consent_events (DPDP s.6), like "Help improve".
+ *  1. ON BY DEFAULT (owner, 2026-12-07: "it should be on by default").
+ *     offer_prefs.personal NULL (never changed) counts as on; 0 is off.
+ *     Every change and the notice the user saw are written to
+ *     consent_events, so a turn-off is honoured and provable.
  *  2. DATA STAYS ON OUR SERVER. Interests are matched to offers here; a
  *     network only ever sees the anonymous click id on a tracked link.
  *  3. USERS SEE WHAT WE HOLD. offer_interests is the whole profile: every
@@ -22,8 +23,8 @@
  */
 const { query, one, run, tx } = require("../db");
 
-const NOTICE_VERSION = "offers-v1";
-const NOTICE_VERSIONS = new Set([NOTICE_VERSION]);
+const NOTICE_VERSION = "offers-v2";
+const NOTICE_VERSIONS = new Set(["offers-v1", NOTICE_VERSION]);
 const SOURCES = new Set(["offers_screen", "settings", "assistant"]);
 const MAX_INTERESTS = 60;
 
@@ -76,6 +77,10 @@ function migrate() {
         created_at BIGINT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_offer_interests_user ON offer_interests(user_id, id DESC);
+      -- seen_at: the last time it came up (newest interests lead).
+      -- hidden: deleted by the user; kept only so it is never learned again.
+      ALTER TABLE offer_interests ADD COLUMN IF NOT EXISTS seen_at BIGINT;
+      ALTER TABLE offer_interests ADD COLUMN IF NOT EXISTS hidden INTEGER NOT NULL DEFAULT 0;
       CREATE TABLE IF NOT EXISTS consent_events (
         id             BIGSERIAL PRIMARY KEY,
         user_id        INTEGER NOT NULL,
@@ -91,19 +96,21 @@ function migrate() {
   return ready;
 }
 
-/** true / false, or null when never asked. */
+/** personal: true / false; byDefault: true when the user never changed it. */
 async function consent(userId) {
   const uid = Number(userId);
-  if (!(uid > 0)) return { personal: null, decidedAt: null };
+  if (!(uid > 0)) return { personal: false, byDefault: false, decidedAt: null };
   await migrate();
   const r = await one(`SELECT personal, decided_at FROM offer_prefs WHERE user_id = $1`, [uid]);
+  const set = r && r.personal !== null && r.personal !== undefined;
   return {
-    personal: r && r.personal !== null && r.personal !== undefined ? Number(r.personal) === 1 : null,
+    personal: set ? Number(r.personal) === 1 : true,
+    byDefault: !set,
     decidedAt: r && r.decided_at ? Number(r.decided_at) : null,
   };
 }
 
-/** Personal offers only on a clear yes; anything else, including an error, is no. */
+/** On unless the user turned it off; an error is treated as off. */
 async function allowed(userId) {
   try {
     return (await consent(userId)).personal === true;
@@ -149,15 +156,16 @@ function shape(r) {
     topic: r.topic,
     topicName: t ? t.name : r.topic,
     detail: r.detail || "",
-    source: r.source === "assistant" ? "assistant" : "you",
-    at: Number(r.created_at),
+    source: ["assistant", "auto"].includes(r.source) ? r.source : "you",
+    at: Number(r.seen_at || r.created_at),
   };
 }
 
 async function interests(userId) {
   await migrate();
   const rows = await query(
-    `SELECT * FROM offer_interests WHERE user_id = $1 ORDER BY id DESC LIMIT ${MAX_INTERESTS}`, [Number(userId)]);
+    `SELECT * FROM offer_interests WHERE user_id = $1 AND hidden = 0
+      ORDER BY COALESCE(seen_at, created_at) DESC, id DESC LIMIT ${MAX_INTERESTS}`, [Number(userId)]);
   return rows.map(shape);
 }
 
@@ -174,23 +182,37 @@ async function addInterest(userId, { topic, detail = "", source = "you" }) {
   if (!TOPICS[t]) throw new InterestError("That topic is not one we use for offers.");
   const d = String(detail || "").replace(/\s+/g, " ").trim().slice(0, 80);
   if (sensitive(d)) throw new InterestError("We do not use health, religion, money or family details for offers.");
-  const src = source === "assistant" ? "assistant" : "you";
+  const src = ["assistant", "auto"].includes(source) ? source : "you";
+  const now = Date.now();
   const dup = await one(
     `SELECT * FROM offer_interests WHERE user_id = $1 AND topic = $2 AND lower(detail) = lower($3)`, [uid, t, d]);
-  if (dup) return shape(dup);
+  if (dup) {
+    // Deleted by the user: learned again only if they add it themselves.
+    if (Number(dup.hidden) === 1) {
+      if (src === "auto") throw new InterestError("You removed this interest.");
+      await run(`UPDATE offer_interests SET hidden = 0, source = $3, seen_at = $4 WHERE user_id = $1 AND id = $2`,
+        [uid, dup.id, src, now]);
+    } else {
+      await run(`UPDATE offer_interests SET seen_at = $3 WHERE user_id = $1 AND id = $2`, [uid, dup.id, now]);
+    }
+    return shape({ ...dup, hidden: 0, seen_at: now, source: Number(dup.hidden) === 1 ? src : dup.source });
+  }
   const r = await one(
-    `INSERT INTO offer_interests (user_id, topic, detail, source, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [uid, t, d, src, Date.now()]);
-  // Keep the newest MAX_INTERESTS.
+    `INSERT INTO offer_interests (user_id, topic, detail, source, created_at, seen_at) VALUES ($1, $2, $3, $4, $5, $5) RETURNING *`,
+    [uid, t, d, src, now]);
+  // Keep the newest MAX_INTERESTS shown ones (and as many removed ones).
   await run(
-    `DELETE FROM offer_interests WHERE user_id = $1 AND id NOT IN
-       (SELECT id FROM offer_interests WHERE user_id = $1 ORDER BY id DESC LIMIT ${MAX_INTERESTS})`, [uid]);
+    `DELETE FROM offer_interests WHERE user_id = $1 AND hidden = 0 AND id NOT IN
+       (SELECT id FROM offer_interests WHERE user_id = $1 AND hidden = 0
+         ORDER BY COALESCE(seen_at, created_at) DESC, id DESC LIMIT ${MAX_INTERESTS})`, [uid]);
   return shape(r);
 }
 
 async function removeInterest(userId, id) {
   await migrate();
-  return (await run(`DELETE FROM offer_interests WHERE user_id = $1 AND id = $2`, [Number(userId), Number(id)])) > 0;
+  // Hidden, not dropped: an interest the user removed is never learned again.
+  return (await run(`UPDATE offer_interests SET hidden = 1 WHERE user_id = $1 AND id = $2 AND hidden = 0`,
+    [Number(userId), Number(id)])) > 0;
 }
 
 async function clearInterests(userId) {
