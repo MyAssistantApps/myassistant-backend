@@ -567,7 +567,9 @@ async function generateImage(prompt, opts = {}) {
     if (out) break;
   }
   if (!out) {
-    if (!keylessOn()) throw new Error("no image provider answered");
+    // opts.keyless === false: a keyed provider or nothing (offer photos:
+    // the keyless one stamps its name on the picture).
+    if (!keylessOn() || opts.keyless === false) throw new Error("no image provider answered");
     try {
       out = await tryPollinations(p, { ...common, ownPrompt: enhanced, timeoutMs: time.keyless() });
     } catch (e) {
