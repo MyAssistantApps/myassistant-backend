@@ -177,7 +177,8 @@ async function test(name, fn) {
     const r = await engine.forUser(a);
     const gift = r.offers.find((o) => o.key.startsWith("date:"));
     assert.ok(gift, "a gift offer");
-    assert.match(gift.reason, /Ravi's birthday is in 2 days/);
+    assert.strictEqual(gift.title, "A Gift for Ravi");
+    assert.strictEqual(gift.reason, "Birthday in 2 days");
     assert.ok(["fnp", "igp"].includes(gift.merchant.id));
     assert.strictEqual(gift.label, "Partner Offer");
     const daily = await engine.dailyOffer(a);
@@ -218,7 +219,7 @@ async function test(name, fn) {
     assert.deepStrictEqual(list.map((x) => x.detail), ["Bluetooth Speaker", "Running Shoes"]);
     const offers = (await engine.forUser(u)).offers;
     assert.strictEqual(offers[0].title, "Bluetooth Speaker");
-    assert.match(offers[1].reason, /mentioned Running Shoes/);
+    assert.strictEqual(offers[1].reason, "You mentioned this");
     assert.ok(offers.every((x) => x.target.startsWith("https://")), "each opens a search for its item");
   });
 
