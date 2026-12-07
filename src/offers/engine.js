@@ -81,6 +81,47 @@ async function upcomingDates(uid, { now = Date.now(), tzOffsetMin = 330, within 
     .sort((a, b) => a.days - b.days);
 }
 
+/**
+ * FASHION FIRST (owner, 2026-12-07: "first show the fashions, dresses and
+ * all ... based on their interest we can alter that"). Until enough is
+ * known about the user, the row is filled with fashion for them: by the
+ * gender on their profile when it is on, a mix otherwise. Their own
+ * interests always come first and push these out.
+ * [title, store, search words, what the photo shows]
+ */
+const STARTERS = {
+  female: [
+    ["Dresses", "myntra", "dresses for women", "a women's summer dress"],
+    ["Kurtis", "myntra", "kurtis for women", "a women's printed cotton kurti"],
+    ["Sarees", "ajio", "sarees", "a silk saree"],
+    ["Handbags", "myntra", "handbags for women", "a women's leather handbag"],
+    ["Heels", "ajio", "heels for women", "a pair of women's block heels"],
+    ["Earrings", "myntra", "earrings for women", "a pair of gold-tone earrings"],
+  ],
+  male: [
+    ["Shirts", "myntra", "shirts for men", "a men's casual cotton shirt"],
+    ["Jeans", "ajio", "jeans for men", "a pair of men's blue jeans"],
+    ["Sneakers", "myntra", "sneakers for men", "a pair of men's white sneakers"],
+    ["Kurtas", "myntra", "kurtas for men", "a men's festive kurta"],
+    ["Watches", "myntra", "watches for men", "a men's analog wrist watch"],
+    ["T-Shirts", "ajio", "t-shirts for men", "a men's plain crew-neck t-shirt"],
+  ],
+};
+STARTERS.any = [STARTERS.female[0], STARTERS.male[0], STARTERS.male[2], STARTERS.female[3],
+  STARTERS.female[1], STARTERS.male[4]];
+/** The row is filled to this many with fashion picks. */
+const MIN_CARDS = 6;
+
+async function genderOf(uid) {
+  try {
+    const r = await require("../db").one("SELECT gender FROM users WHERE id = $1", [uid]);
+    const g = String((r && r.gender) || "").toLowerCase();
+    return g === "female" || g === "male" ? g : "any";
+  } catch (_) {
+    return "any";
+  }
+}
+
 function when(days) {
   return days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
 }
@@ -157,6 +198,22 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
     }
   }
 
+  // Fashion first, until their own interests fill the row. The gender on
+  // the profile is used only while Personalised Offers is on.
+  if (out.length < MIN_CARDS) {
+    const g = personal ? await genderOf(uid) : "any";
+    for (const [title, storeId, words, photo] of STARTERS[g] || STARTERS.any) {
+      if (out.length >= MIN_CARDS) break;
+      const m = merchants.BY_ID.get(storeId);
+      if (!m) continue;
+      push(card(m, {
+        key: `starter:${g}:${title.toLowerCase()}`, cashback: cb.has(m.id), topic: "fashion", item: photo,
+        title, body: `On ${m.name}`, reason: "Trending now",
+        target: merchants.searchUrl(m, words) || "",
+      }));
+    }
+  }
+
   if (!general) return { personal, offers: out };
   // The same for everyone (the assistant's my_offers only, when nothing
   // personal is known): stores that earn, cashback first.
@@ -187,4 +244,4 @@ async function dailyOffer(userId, { tzOffsetMin = 330, now = Date.now() } = {}) 
   return mine[0].key.startsWith("date:") ? mine[0] : mine[day % mine.length];
 }
 
-module.exports = { forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL };
+module.exports = { forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL, STARTERS, MIN_CARDS };
