@@ -488,7 +488,7 @@ function speakBrief(b) {
   }
   if (b.weather_line) bits.push(`Weather: ${b.weather_line}.`);
   // Last, and said to be a partner offer (the user turned these on).
-  if (b.offer) bits.push(`Partner offer: ${b.offer.title}.${b.offer.reason ? ` ${b.offer.reason}` : ""}`);
+  if (b.offer) bits.push(`Partner offer: ${b.offer.title}${b.offer.body ? `, ${b.offer.body.replace(/^On /, "on ")}` : ""}.`);
   return bits.join(" ");
 }
 

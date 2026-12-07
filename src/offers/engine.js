@@ -135,7 +135,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
         key: `date:${d.name}:${d.label}`, personal: true, cashback: cb.has(m.id), topic: "gifts", item: "gift",
         title: `A Gift for ${d.name}`,
         body: `On ${m.name}`,
-        reason: `${d.name}'s ${d.label} is ${when(d.days)}.`,
+        reason: `${d.label.charAt(0).toUpperCase()}${d.label.slice(1)} ${when(d.days)}`,
         target: merchants.searchUrl(m, `${d.label} gifts`) || "",
       }));
     }
@@ -150,8 +150,8 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
         title: what,
         body: cb.has(m.id) ? `On ${m.name}, with cashback` : `On ${m.name}`,
         reason: i.source === "auto"
-          ? `Because you mentioned ${what}`
-          : `Because you are interested in ${what}`,
+          ? "You mentioned this"
+          : "You added this",
         target: (i.detail && merchants.searchUrl(m, i.detail)) || "",
       }));
     }
