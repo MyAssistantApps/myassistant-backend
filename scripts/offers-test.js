@@ -142,11 +142,22 @@ async function test(name, fn) {
     assert.strictEqual(await store.allowed(a), true);
   });
 
-  await test("only personal offers are shown, never a general list of stores", async () => {
+  await test("nothing known yet: fashion for the user's gender fills the row", async () => {
     const z = await mkUser("zero");
-    const r = await engine.forUser(z);
-    assert.deepStrictEqual(r.offers, [], "nothing known yet: nothing shown");
-    assert.ok((await engine.forUser(z, { general: true })).offers.length > 0, "the assistant may still list stores");
+    await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [z]);
+    let r = await engine.forUser(z);
+    assert.strictEqual(r.offers.length, engine.MIN_CARDS);
+    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Dresses", "Kurtis", "Sarees"]);
+    assert.ok(r.offers.every((o) => o.topic === "fashion" && o.label === "Partner Offer" && o.target.startsWith("https://")));
+    await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [z]);
+    r = await engine.forUser(z);
+    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Shirts", "Jeans", "Sneakers"]);
+    // Their own interests come first and push the fashion picks out.
+    await store.addInterest(z, { topic: "electronics", detail: "Laptop" });
+    r = await engine.forUser(z);
+    assert.strictEqual(r.offers[0].title, "Laptop");
+    assert.strictEqual(r.offers.length, engine.MIN_CARDS);
+    assert.ok(!r.offers.some((o) => o.title === "T-Shirts"), "the last pick made room");
   });
 
   await test("turned off: nothing is learned or shown, and the choice is recorded", async () => {
@@ -156,7 +167,10 @@ async function test(name, fn) {
     assert.strictEqual(await learn.fromTurn(o, "I want to buy running shoes"), null);
     await assert.rejects(store.addInterest(o, { topic: "fashion", detail: "sarees" }), store.InterestError);
     await person(o, "Ravi", "other", ...inDays(2));
-    assert.deepStrictEqual((await engine.forUser(o)).offers, []);
+    await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [o]);
+    const offOffers = (await engine.forUser(o)).offers;
+    assert.ok(offOffers.every((x) => !x.personal && x.key.startsWith("starter:any:")),
+      "off: no birthdays, no interests, not even gender");
     assert.strictEqual(await engine.dailyOffer(o), null);
     const ev = await db.one(`SELECT * FROM consent_events WHERE user_id = $1 AND kind = 'personal_offers' ORDER BY id DESC`, [o]);
     assert.strictEqual(Number(ev.value), 0);
@@ -206,7 +220,9 @@ async function test(name, fn) {
     assert.strictEqual(o.merchant.category, "Fashion");
     assert.strictEqual(o.title, "Sarees");
     assert.ok(o.target.includes("sarees") || o.target.includes("Sarees"), o.target);
-    assert.ok(r.offers.every((x) => x.personal && x.label === "Partner Offer"));
+    assert.ok(r.offers.every((x) => x.label === "Partner Offer"));
+    const firstStarter = r.offers.findIndex((x) => x.key.startsWith("starter:"));
+    assert.ok(r.offers.slice(0, firstStarter).every((x) => x.personal), "the user's own come first");
   });
 
   await test("learned automatically from the assistant and the shopping list, newest first", async () => {
@@ -230,7 +246,8 @@ async function test(name, fn) {
     const u = await mkUser("photo");
     await learn.fromTurn(u, "I want to buy a 1.5 ton AC");
     await images._idle();
-    assert.strictEqual(made.length, 1);
+    const ac = () => made.filter((p) => /1\.5 ton ac/.test(p)).length;
+    assert.strictEqual(ac(), 1);
     assert.match(made[0], /product photograph of 1\.5 ton ac/);
     assert.match(made[0], /no people/);
     const o = (await engine.forUser(u)).offers[0];
@@ -239,7 +256,7 @@ async function test(name, fn) {
     const v = await mkUser("photo2");
     await learn.fromTurn(v, "I'm looking for a 1.5 ton AC");
     await images._idle();
-    assert.strictEqual(made.length, 1, "made once for everyone");
+    assert.strictEqual(ac(), 1, "made once for everyone");
     assert.strictEqual((await engine.forUser(v)).offers[0].image, o.image);
 
     const app = express();
@@ -251,6 +268,21 @@ async function test(name, fn) {
       assert.strictEqual(r.status, 200);
       assert.match(r.headers.get("content-type"), /jpeg/);
       assert.strictEqual((await fetch(base + "/offer-img/..%2F..%2Fetc%2Fpasswd")).status, 404);
+    } finally {
+      server.close();
+    }
+  });
+
+  await test("GET /go/<store>?q= opens a tracked search for those words; anything else stays on the store", async () => {
+    const app = express();
+    app.use("/go", (req, _res, next) => { req.user = { sub: "" }; next(); }, require("../src/routes/go"));
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const base = `http://127.0.0.1:${server.address().port}/go`;
+      let j = await (await fetch(`${base}/flipkart?q=${encodeURIComponent("smart tv")}`)).json();
+      assert.match(j.url, /flipkart\.com\/search\?q=smart%20tv/);
+      j = await (await fetch(`${base}/flipkart?url=${encodeURIComponent("https://evil.example/x")}`)).json();
+      assert.match(j.url, /^https:\/\/www\.flipkart\.com\/$/);
     } finally {
       server.close();
     }
@@ -299,7 +331,7 @@ async function test(name, fn) {
       assert.strictEqual(r.j.consent.byDefault, true);
       assert.strictEqual(r.j.notice.version, store.NOTICE_VERSION);
       assert.strictEqual(r.j.guide, undefined, "no guide: personal things only");
-      assert.deepStrictEqual(r.j.offers, []);
+      assert.strictEqual(r.j.offers.length, engine.MIN_CARDS, "fashion picks from the first open");
       r = await call("PUT", "/consent", { on: true, noticeVersion: "old" });
       assert.strictEqual(r.status, 400);
       r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
