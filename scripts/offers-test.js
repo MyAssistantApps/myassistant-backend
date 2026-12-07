@@ -151,6 +151,13 @@ async function test(name, fn) {
     assert.ok(r.offers.every((o) => o.label === "Partner Offer" && o.target.startsWith("https://")), "each opens a tracked search");
     assert.deepStrictEqual([...new Set(r.offers.map((o) => o.topic))].sort(), ["beauty", "electronics", "fashion"],
       "clothes, shoes, beauty and gadgets, not only dresses");
+    // Each card offers several partner stores, each a search for the item.
+    const handbags = r.offers.find((o) => o.title === "Handbags");
+    assert.ok(handbags.stores.length >= 3, "several stores to choose from");
+    assert.ok(handbags.stores.every((x) => x.target.startsWith("https://") && x.name), "each opens a search");
+    assert.ok(handbags.stores.some((x) => x.id === "ajio") && handbags.stores.some((x) => x.id === "flipkart"));
+    assert.strictEqual(new Set(handbags.stores.map((x) => x.id)).size, handbags.stores.length, "no store twice");
+    assert.strictEqual(handbags.query, "handbags for women");
     await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [z]);
     r = await engine.forUser(z);
     assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Shirts", "Sneakers", "Smartphones"]);

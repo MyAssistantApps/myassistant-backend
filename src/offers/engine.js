@@ -25,13 +25,60 @@ const GIFT_STORES = ["fnp", "igp"];
 /** People who belong to a practice, not to the user's own life. */
 const PRACTICE_KINDS = ["patient", "client", "customer", "student", "lead"];
 
-function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "" }) {
+/**
+ * WHERE TO BUY IT (owner, 2026-12-07: "open another page in the app with
+ * multiple options of our affiliate links"). The stores that sell this
+ * kind of thing, each with a search for it on its own site: stores that
+ * earn us a commission first, cashback ones first among those, then the
+ * topic's usual order. The app lists them; each opens through /go.
+ */
+const OPTIONS = {
+  fashion: ["myntra", "ajio", "amazonfashion", "flipkart", "tatacliq"],
+  beauty: ["nykaa", "purplle", "amazon", "flipkart"],
+  electronics: ["amazon", "flipkart", "croma", "reliancedigital", "tatacliq"],
+  home: ["amazon", "flipkart", "tatacliq"],
+  books: ["amazon", "flipkart"],
+  sports: ["amazon", "flipkart", "myntra", "ajio"],
+  vehicles: ["amazon", "flipkart"],
+  travel: ["booking", "makemytrip", "goibibo", "agoda"],
+  gifts: ["fnp", "igp", "amazon"],
+  movies: ["bookmyshow"],
+  groceries: ["bigbasket", "amazon"],
+};
+/** Kinds where a store without a search is still worth opening. */
+const HOME_PAGE_OK = new Set(["travel", "movies"]);
+
+function storeOptions(topic, words, cb, first = null) {
+  const ids = [...new Set([...(first ? [first] : []), ...(OPTIONS[topic] || ["amazon", "flipkart"])])];
+  const out = [];
+  for (const id of ids) {
+    const m = merchants.BY_ID.get(id);
+    if (!m || NEVER_PERSONAL.has(m.category)) continue;
+    const target = words ? merchants.searchUrl(m, words) : null;
+    if (!target && !HOME_PAGE_OK.has(topic) && words) continue;
+    out.push({
+      id: m.id, name: m.name, color: m.color || "", target: target || "",
+      earns: merchants.trackedUrl(m).tracked, cashback: cb.has(m.id),
+    });
+  }
+  // Earning stores first, cashback first among them; otherwise as listed.
+  return out
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => (b.o.earns - a.o.earns) || (b.o.cashback - a.o.cashback) || (a.i - b.i))
+    .map((x) => x.o)
+    .slice(0, 5);
+}
+
+function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "", words = "", cb = new Map() }) {
   // A photo of the item (images.js): made once in the background the
   // first time anyone wants it; "" until then.
   const image = item ? images.pathFor(item, topic) : "";
   if (item && !image) images.want(item, topic);
   return {
     image,
+    // The words searched at each store ("watches for men").
+    query: words,
+    stores: storeOptions(topic, words, cb, m.id),
     key, label: LABEL, personal, title, body, reason, topic,
     merchant: { id: m.id, name: m.name, color: m.color || "", category: m.category },
     cashback,
@@ -196,6 +243,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
         body: `On ${m.name}`,
         reason: `${d.label.charAt(0).toUpperCase()}${d.label.slice(1)} ${when(d.days)}`,
         target: merchants.searchUrl(m, `${d.label} gifts`) || "",
+        words: `${d.label} gifts`, cb,
       }));
     }
     for (const i of await store.interests(uid)) {
@@ -212,6 +260,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
           ? "You mentioned this"
           : "You added this",
         target: (i.detail && merchants.searchUrl(m, i.detail)) || "",
+        words: i.detail || "", cb,
       }));
     }
   }
@@ -228,6 +277,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
         key: `starter:${g}:${title.toLowerCase()}`, cashback: cb.has(m.id), topic, item: photo,
         title, body: `On ${m.name}`, reason: "Trending now",
         target: merchants.searchUrl(m, words) || "",
+        words, cb,
       }));
     }
   }
