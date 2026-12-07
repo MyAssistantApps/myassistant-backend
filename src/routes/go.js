@@ -1,6 +1,6 @@
 /**
  * GET /go           → { merchants:[{id,name,category,color,earns,cashback?}] }
- * GET /go/:id[?url=] → { url, tracked, cashback } — the partner link (or a
+ * GET /go/:id[?url=|?q=] → { url, tracked, cashback } — the partner link (or a
  *                     search on its own site) with our tracking, and the
  *                     click counted (affiliate_clicks). Each click has its
  *                     own id, carried on the link, so a purchase reported
@@ -84,8 +84,10 @@ router.get("/:id", async (req, res) => {
   if (!merchant) return res.status(404).json({ error: "unknown partner" });
   const cashback = require("../cashback/store");
   const clickId = cashback.newClickId();
-  // ?url= a search on the partner's own site (same host only).
-  const out = m.trackedUrl(merchant, req.query.url, { clickId });
+  // ?url= a search on the partner's own site (same host only), or ?q= the
+  // words to search there (Home's For You cards, 2026-12-07).
+  const target = req.query.url || (req.query.q ? m.searchUrl(merchant, String(req.query.q)) : null);
+  const out = m.trackedUrl(merchant, target, { clickId });
   const uid = Number(req.user?.sub);
   const userId = Number.isInteger(uid) && uid > 0 ? uid : null;
   cashback.recordClick({ userId, merchant: merchant.id, tracked: out.tracked, network: out.network, clickId })
