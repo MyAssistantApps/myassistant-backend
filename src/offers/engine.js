@@ -17,6 +17,7 @@
  */
 const merchants = require("../affiliate/merchants");
 const store = require("./store");
+const images = require("./images");
 
 const LABEL = "Partner Offer";
 const NEVER_PERSONAL = new Set(["Medicines", "Insurance"]);
@@ -24,8 +25,13 @@ const GIFT_STORES = ["fnp", "igp"];
 /** People who belong to a practice, not to the user's own life. */
 const PRACTICE_KINDS = ["patient", "client", "customer", "student", "lead"];
 
-function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "" }) {
+function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "" }) {
+  // A photo of the item (images.js): made once in the background the
+  // first time anyone wants it; "" until then.
+  const image = item ? images.pathFor(item, topic) : "";
+  if (item && !image) images.want(item, topic);
   return {
+    image,
     key, label: LABEL, personal, title, body, reason, topic,
     merchant: { id: m.id, name: m.name, color: m.color || "", category: m.category },
     cashback,
@@ -126,7 +132,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
       const m = merchants.BY_ID.get(GIFT_STORES[out.length % GIFT_STORES.length]);
       if (!m) continue;
       push(card(m, {
-        key: `date:${d.name}:${d.label}`, personal: true, cashback: cb.has(m.id), topic: "gifts",
+        key: `date:${d.name}:${d.label}`, personal: true, cashback: cb.has(m.id), topic: "gifts", item: "gift",
         title: `A Gift for ${d.name}`,
         body: `On ${m.name}`,
         reason: `${d.name}'s ${d.label} is ${when(d.days)}.`,
@@ -140,7 +146,7 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
       if (!m) continue;
       const what = i.detail || topic.name;
       push(card(m, {
-        key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic,
+        key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic, item: what,
         title: what,
         body: cb.has(m.id) ? `On ${m.name}, with cashback` : `On ${m.name}`,
         reason: i.source === "auto"

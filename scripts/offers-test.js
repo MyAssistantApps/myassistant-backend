@@ -16,6 +16,7 @@ const hasDb = Boolean(process.env.DATABASE_URL);
 process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@localhost:5432/test";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "offers-test-secret-offers-test-secret-0001";
 process.env.CASHBACK_SANDBOX = "on"; // network stores count as earning, without an account
+process.env.DATA_DIR = require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "offers-test-"));
 
 const assert = require("assert");
 const express = require("express");
@@ -105,6 +106,12 @@ async function test(name, fn) {
   }
 
   console.log("\noffers — with a database");
+  // No test ever makes a real picture: each made is counted here instead.
+  const made = [];
+  require("../src/offers/images")._setGenerate(async (prompt) => {
+    made.push(prompt);
+    return { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) };
+  });
   const db = require("../src/db");
   await db.init();
   await store.migrate();
@@ -213,6 +220,39 @@ async function test(name, fn) {
     assert.strictEqual(offers[0].title, "Bluetooth Speaker");
     assert.match(offers[1].reason, /mentioned Running Shoes/);
     assert.ok(offers.every((x) => x.target.startsWith("https://")), "each opens a search for its item");
+  });
+
+  await test("each card gets a photo of its item: made once in the background, shared, served without sign-in", async () => {
+    const images = require("../src/offers/images");
+    await images._idle();
+    made.length = 0;
+    const u = await mkUser("photo");
+    await learn.fromTurn(u, "I want to buy a 1.5 ton AC");
+    await images._idle();
+    assert.strictEqual(made.length, 1);
+    assert.match(made[0], /product photograph of 1\.5 ton ac/);
+    assert.match(made[0], /no people/);
+    const o = (await engine.forUser(u)).offers[0];
+    assert.match(o.image, /^\/offer-img\/[a-f0-9]{24}\.jpg$/, "the address is a hash, nothing readable");
+    // A second user wanting the same thing reuses it.
+    const v = await mkUser("photo2");
+    await learn.fromTurn(v, "I'm looking for a 1.5 ton AC");
+    await images._idle();
+    assert.strictEqual(made.length, 1, "made once for everyone");
+    assert.strictEqual((await engine.forUser(v)).offers[0].image, o.image);
+
+    const app = express();
+    app.use("/offer-img", images.router());
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const r = await fetch(base + o.image);
+      assert.strictEqual(r.status, 200);
+      assert.match(r.headers.get("content-type"), /jpeg/);
+      assert.strictEqual((await fetch(base + "/offer-img/..%2F..%2Fetc%2Fpasswd")).status, 404);
+    } finally {
+      server.close();
+    }
   });
 
   await test("an interest the user deletes is never learned again", async () => {

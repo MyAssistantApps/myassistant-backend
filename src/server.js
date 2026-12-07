@@ -457,6 +457,8 @@ app.use("/studio", appAuth, perUserLimit, require("./routes/studio"));
 // for everyone. The pictures are public (Image.network sends no header).
 const quoteCards = require("./routes/quoteCards");
 app.use("/quote-cards/img", quoteCards.images);
+// Offer card photos (offers/images.js): public, nothing personal in them.
+app.use("/offer-img", require("./offers/images").router());
 app.use("/quote-cards", appAuth, posterLimit, quoteCards.router);
 // NOTIFICATIONS (2026-10-19): the phone asks what to do with each new
 // notification — reply, inform, remember or nothing (src/notify/triage.js).
