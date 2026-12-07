@@ -90,27 +90,45 @@ async function upcomingDates(uid, { now = Date.now(), tzOffsetMin = 330, within 
  * [title, store, search words, what the photo shows]
  */
 const STARTERS = {
+  // Interleaved on purpose, so the sliding row shows clothes, shoes,
+  // beauty, gadgets and home in turn rather than six dresses.
   female: [
-    ["Dresses", "myntra", "dresses for women", "a women's summer dress"],
-    ["Kurtis", "myntra", "kurtis for women", "a women's printed cotton kurti"],
-    ["Sarees", "ajio", "sarees", "a silk saree"],
-    ["Handbags", "myntra", "handbags for women", "a women's leather handbag"],
-    ["Heels", "ajio", "heels for women", "a pair of women's block heels"],
-    ["Earrings", "myntra", "earrings for women", "a pair of gold-tone earrings"],
+    ["Dresses", "myntra", "dresses for women", "a women's summer dress", "fashion"],
+    ["Heels", "ajio", "heels for women", "a pair of women's block heels", "fashion"],
+    ["Makeup", "nykaa", "makeup kit", "a makeup kit with lipsticks, palette and brushes", "beauty"],
+    ["Kurtis", "myntra", "kurtis for women", "a women's printed cotton kurti", "fashion"],
+    ["Handbags", "myntra", "handbags for women", "a women's leather handbag", "fashion"],
+    ["Smartwatches", "flipkart", "smartwatch for women", "a rose-gold smartwatch", "electronics"],
+    ["Sarees", "ajio", "sarees", "a silk saree", "fashion"],
+    ["Sneakers", "myntra", "sneakers for women", "a pair of women's white sneakers", "fashion"],
+    ["Skincare", "nykaa", "skincare", "skincare bottles: serum, moisturiser and sunscreen", "beauty"],
+    ["Earrings", "myntra", "earrings for women", "a pair of gold-tone earrings", "fashion"],
+    ["Perfumes", "nykaa", "perfume for women", "a perfume bottle for women", "beauty"],
+    ["Earbuds", "amazon", "wireless earbuds", "wireless earbuds in their case", "electronics"],
+    ["Kitchen", "amazon", "kitchen appliances", "a modern kitchen mixer grinder", "home"],
+    ["Home Decor", "amazon", "home decor", "home decor: a vase, cushions and a lamp", "home"],
   ],
   male: [
-    ["Shirts", "myntra", "shirts for men", "a men's casual cotton shirt"],
-    ["Jeans", "ajio", "jeans for men", "a pair of men's blue jeans"],
-    ["Sneakers", "myntra", "sneakers for men", "a pair of men's white sneakers"],
-    ["Kurtas", "myntra", "kurtas for men", "a men's festive kurta"],
-    ["Watches", "myntra", "watches for men", "a men's analog wrist watch"],
-    ["T-Shirts", "ajio", "t-shirts for men", "a men's plain crew-neck t-shirt"],
+    ["Shirts", "myntra", "shirts for men", "a men's casual cotton shirt", "fashion"],
+    ["Sneakers", "myntra", "sneakers for men", "a pair of men's white sneakers", "fashion"],
+    ["Smartphones", "amazon", "smartphones", "a modern smartphone", "electronics"],
+    ["Jeans", "ajio", "jeans for men", "a pair of men's blue jeans", "fashion"],
+    ["Watches", "myntra", "watches for men", "a men's analog wrist watch", "fashion"],
+    ["Trimmers", "amazon", "beard trimmer", "a men's beard trimmer", "beauty"],
+    ["T-Shirts", "ajio", "t-shirts for men", "a men's plain crew-neck t-shirt", "fashion"],
+    ["Formal Shoes", "myntra", "formal shoes for men", "a pair of men's brown leather formal shoes", "fashion"],
+    ["Earbuds", "amazon", "wireless earbuds", "wireless earbuds in their case", "electronics"],
+    ["Kurtas", "myntra", "kurtas for men", "a men's festive kurta", "fashion"],
+    ["Perfumes", "myntra", "perfume for men", "a perfume bottle for men", "beauty"],
+    ["Backpacks", "myntra", "backpacks", "a men's laptop backpack", "fashion"],
+    ["Sunglasses", "myntra", "sunglasses for men", "a pair of men's aviator sunglasses", "fashion"],
+    ["Sports Gear", "amazon", "sports and fitness", "fitness gear: dumbbells, a yoga mat and a bottle", "sports"],
   ],
 };
-STARTERS.any = [STARTERS.female[0], STARTERS.male[0], STARTERS.male[2], STARTERS.female[3],
-  STARTERS.female[1], STARTERS.male[4]];
-/** The row is filled to this many with fashion picks. */
-const MIN_CARDS = 6;
+STARTERS.any = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  .map((i) => (i % 2 ? STARTERS.male : STARTERS.female)[Math.floor(i / 2)]);
+/** The row is filled to this many with these picks. */
+const MIN_CARDS = 12;
 
 async function genderOf(uid) {
   try {
@@ -156,7 +174,7 @@ function storesIn(categories, cb, { topic = "", detail = "" } = {}) {
  * The offers for one person, best first, at most [limit].
  * { personal: bool, offers: [...] }
  */
-async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10, general = false } = {}) {
+async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14, general = false } = {}) {
   const uid = Number(userId);
   const personal = await store.allowed(uid);
   const cb = await cashbackStores();
@@ -202,12 +220,12 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 10
   // the profile is used only while Personalised Offers is on.
   if (out.length < MIN_CARDS) {
     const g = personal ? await genderOf(uid) : "any";
-    for (const [title, storeId, words, photo] of STARTERS[g] || STARTERS.any) {
+    for (const [title, storeId, words, photo, topic] of STARTERS[g] || STARTERS.any) {
       if (out.length >= MIN_CARDS) break;
       const m = merchants.BY_ID.get(storeId);
       if (!m) continue;
       push(card(m, {
-        key: `starter:${g}:${title.toLowerCase()}`, cashback: cb.has(m.id), topic: "fashion", item: photo,
+        key: `starter:${g}:${title.toLowerCase()}`, cashback: cb.has(m.id), topic, item: photo,
         title, body: `On ${m.name}`, reason: "Trending now",
         target: merchants.searchUrl(m, words) || "",
       }));
