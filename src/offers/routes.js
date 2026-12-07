@@ -1,7 +1,7 @@
 /**
  * OFFERS & SAVINGS (owner, 2026-12-06), signed in:
  *
- *   GET    /offers                 { consent, notice, guide, offers, topics }
+ *   GET    /offers                 { consent, notice, offers, interests, topics }
  *   PUT    /offers/consent         { on, noticeVersion, source } → consent
  *   GET    /offers/interests       { interests } — "What We Know About You"
  *   POST   /offers/interests       { topic, detail? } → { interest }
@@ -14,19 +14,18 @@
 const router = require("express").Router();
 const store = require("./store");
 const engine = require("./engine");
-const { guide } = require("./guide");
 const { tzFromReq } = require("../services/tz");
 
 const NOTICE = {
   version: store.NOTICE_VERSION,
   title: "Personalised Offers",
   body:
-    "When this is on, we use the interests you add here, and the birthdays and anniversaries you have asked the " +
-    "assistant to remember, to pick Partner Offers for you. The matching happens on our servers. Stores and " +
-    "affiliate networks never receive your name, number or interests, only an anonymous click reference when " +
-    "you open an offer. We never use health, religion, money or family details for offers. You can see and " +
-    "delete everything we use under What We Know About You, and turning this off deletes your interests " +
-    "straight away.",
+    "Personalised Offers is on unless you turn it off. We learn what you are shopping for from what you ask the " +
+    "assistant and add to your shopping list, and use it, with the birthdays you asked us to remember, to pick " +
+    "Partner Offers for you. The matching happens on our servers. Stores and affiliate networks never receive " +
+    "your name, number or interests, only an anonymous click reference when you open an offer. We never use " +
+    "health, religion, money or family details. You can delete any interest, and turning this off deletes " +
+    "them all straight away.",
 };
 
 const uidOf = (req) => Number(req.user?.sub);
@@ -54,25 +53,16 @@ function throttled(uid) {
   return false;
 }
 
-async function walletOn() {
-  try {
-    return (await require("../billing/service").mode()) !== "off";
-  } catch (_) {
-    return false;
-  }
-}
-
 router.get("/", wrap(async (req, res, uid) => {
-  const [consent, result, wallet] = await Promise.all([
+  const [consent, result] = await Promise.all([
     store.consent(uid),
     engine.forUser(uid, { tzOffsetMin: tzFromReq(req) }),
-    walletOn(),
   ]);
   res.json({
-    consent: { personal: consent.personal, decidedAt: consent.decidedAt },
+    consent: { personal: consent.personal, byDefault: consent.byDefault, decidedAt: consent.decidedAt },
     notice: NOTICE,
-    guide: guide({ cashbackOn: require("../cashback/service").cfg.on(), walletOn: wallet }),
     offers: result.offers,
+    interests: consent.personal ? await store.interests(uid) : [],
     topics: Object.entries(store.TOPICS).map(([id, t]) => ({ id, name: t.name })),
   });
 }));

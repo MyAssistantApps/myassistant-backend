@@ -123,6 +123,37 @@ function trackedUrl(m, target, { clickId } = {}) {
   return { url: m.url, tracked: false, network: "" };
 }
 
+/**
+ * A SEARCH FOR ONE THING on a partner's own site (owner, 2026-12-07: "even
+ * the affiliate link generation should be automated"). Fed to trackedUrl
+ * as the target, so the user lands on "running shoes" at Myntra with our
+ * tracking on the link. Null when the partner has no search we trust.
+ */
+const enc = encodeURIComponent;
+const slug = (q) => String(q).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const SEARCH = {
+  amazon: (q) => `https://www.amazon.in/s?k=${enc(q)}`,
+  amazonfashion: (q) => `https://www.amazon.in/s?k=${enc(q)}&i=apparel`,
+  flipkart: (q) => `https://www.flipkart.com/search?q=${enc(q)}`,
+  myntra: (q) => `https://www.myntra.com/${slug(q) || "search"}?rawQuery=${enc(q)}`,
+  ajio: (q) => `https://www.ajio.com/search/?text=${enc(q)}`,
+  tatacliq: (q) => `https://www.tatacliq.com/search/?searchCategory=all&text=${enc(q)}`,
+  nykaa: (q) => `https://www.nykaa.com/search/result/?q=${enc(q)}`,
+  purplle: (q) => `https://www.purplle.com/search?q=${enc(q)}`,
+  croma: (q) => `https://www.croma.com/searchB?q=${enc(q)}%3Arelevance&text=${enc(q)}`,
+  reliancedigital: (q) => `https://www.reliancedigital.in/search?q=${enc(q)}`,
+  bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${enc(q)}`,
+  fnp: (q) => `https://www.fnp.com/search?qs=${enc(q)}`,
+  igp: (q) => `https://www.igp.com/search?q=${enc(q)}`,
+  booking: (q) => `https://www.booking.com/searchresults.html?ss=${enc(q)}`,
+};
+
+function searchUrl(m, query) {
+  const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const f = m && SEARCH[m.id];
+  return q && f ? deepLink(m, f(q)) : null;
+}
+
 /** The list the app shows (no tracking ids in it). */
 function catalogue() {
   // home: true → on Home under its own category; a string → on Home under
@@ -135,4 +166,4 @@ function catalogue() {
   }));
 }
 
-module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink };
+module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH };

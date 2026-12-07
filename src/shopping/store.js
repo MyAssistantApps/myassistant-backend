@@ -277,7 +277,7 @@ async function addItems(userId, inputs, { source = "manual" } = {}) {
   }
   await migrate();
 
-  return tx(async (c) => {
+  const out = await tx(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NS, uid]);
     const lines = (await c.query("SELECT * FROM shopping_items WHERE user_id = $1 ORDER BY id", [uid])).rows.map(lineOf);
     const now = Date.now();
@@ -387,6 +387,10 @@ async function addItems(userId, inputs, { source = "manual" } = {}) {
       items: sortItems(lines.map(itemOf)),
     };
   });
+  // Clothes, gadgets, beauty… added to the list become offer interests
+  // (offers/learn.js). Off the request's path; groceries never do.
+  try { require("../offers/learn").fromItems(uid, out.added).catch(() => {}); } catch (_) {}
+  return out;
 }
 
 /* ------------------------------------------------------------------ */

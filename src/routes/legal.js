@@ -14,7 +14,7 @@
  */
 const router = require("express").Router();
 
-const EFFECTIVE = "6 December 2026";
+const EFFECTIVE = "7 December 2026";
 const CONTACT = "myassistant658@gmail.com";
 const ENTITY = "MyAssistant";
 // The company that provides MyAssistant (the data fiduciary under the DPDP Act).
@@ -78,7 +78,7 @@ const PRIVACY = `
 <tr><td>Finance items you enter</td><td>EMIs, incomes and expenses you type or dictate, so the assistant can help you plan. We never connect to your bank and never see account credentials.</td></tr>
 <tr><td>Reminders, promises, personal facts, agent messages</td><td>The assistant's memory of what you asked it to remember and deliver.</td></tr>
 <tr><td>Device push token</td><td>To deliver notifications (e.g. a message from a family member's assistant).</td></tr>
-<tr><td>Offer interests (optional)</td><td>Only if you turn on Personalised Offers: the shopping interests you add (for example "running shoes" or "travel"), or ask the assistant to save, so we can pick Partner Offers for you. See section 2c.</td></tr>
+<tr><td>Offer interests</td><td>While Personalised Offers is on (it is on unless you turn it off): things you are shopping for, learned from what you ask the assistant and add to your shopping list (for example "running shoes" or "a trip to Goa"), so we can pick Partner Offers for you. See section 2c.</td></tr>
 </table>
 
 <h2>2. What we do NOT do</h2>
@@ -96,15 +96,15 @@ const PRIVACY = `
 <h2>2b. Public pages for professionals</h2>
 <p>Doctors, advocates and businesses can choose to publish a public page (name, practice or business name, address and map location, phone, photo, description and posts). Nothing is public until they publish it, and they can take it down at any time. Published pages can be found by other users nearby and by search engines. If you send a booking request from such a page, your name, phone number and message go only to that professional.</p>
 
-<h2>2c. Partner Offers and Personalised Offers (optional)</h2>
+<h2>2c. Partner Offers and Personalised Offers</h2>
 <p>The app shows offers from partner stores, such as shopping, travel and gift stores. Every one is marked <strong>Partner Offer</strong>, because we may earn a commission when you buy, at no extra cost to you. Paid placements in "Professionals near you" are marked <strong>Sponsored</strong>.</p>
-<p><strong>Personalised Offers is off until you turn it on</strong> under Offers &amp; Savings. When it is off, everyone sees the same partner stores and nothing about you is used. When it is on:</p>
+<p><strong>Personalised Offers is on unless you turn it off</strong>, with one switch under Offers &amp; Savings. When it is off, nothing about you is used for offers. While it is on:</p>
 <ul>
-<li>We use the interests you add or ask the assistant to save, and the birthdays and anniversaries you asked the assistant to remember (for example, a gift store a few days before a birthday).</li>
+<li>We learn what you are shopping for from what you ask the assistant (for example "I want to buy running shoes") and from non-grocery items you add to your shopping list, and we use those interests, and the birthdays and anniversaries you asked the assistant to remember, to show offers on your home screen and under Offers &amp; Savings. Each offer opens the store on a search for that item.</li>
 <li>The matching happens on our servers. Stores and affiliate networks never receive your name, phone number, email or interests, only an anonymous click reference when you open an offer, so they can tell us about a purchase.</li>
 <li>Your daily briefing may include one Partner Offer a day, always introduced as a partner offer.</li>
-<li>Everything we use is listed under <strong>What We Know About You</strong>, where you can delete any item or all of them.</li>
-<li>Turning it off deletes your offer interests straight away. Your choice and the notice you saw are recorded as proof of consent.</li>
+<li>Every interest we use is listed under Offers &amp; Savings, where you can delete any of them. An interest you delete is not learned again.</li>
+<li>Turning it off deletes your offer interests straight away. Each change you make, and the notice you saw, is recorded.</li>
 </ul>
 
 <h2>3. Processors we rely on</h2>
