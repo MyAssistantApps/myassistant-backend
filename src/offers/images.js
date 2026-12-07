@@ -112,10 +112,28 @@ function want(item, topic = "") {
   return true;
 }
 
-/** Test seam: replaced by a stub in tests. */
-let generate = (prompt) => require("../services/imagegen").generateImage(prompt, {
-  aspect: "square", purpose: "photo", target: { width: 720, height: 720 }, keyless: false,
-});
+/**
+ * OpenAI directly, with time to finish: a product photo takes longer than
+ * the general image tool's 40 s turn (every one timed out there). Medium
+ * quality is plenty for a card and a fraction of the cost of high; the
+ * result is scaled to 720 px JPEG. Other keyed providers when OpenAI is
+ * unavailable; never the watermarked keyless one. Test seam: stubbed.
+ */
+let generate = async (prompt) => {
+  const openai = require("../services/ai/openai");
+  if (openai.ready()) {
+    try {
+      const img = await openai.imageGenerate(prompt, { width: 1024, height: 1024, quality: "medium", timeoutMs: 150_000 });
+      const done = await require("../services/imagePost").finish(img, { width: 720, height: 720 });
+      return { ...img, buffer: done.buffer, mime: done.mime };
+    } catch (e) {
+      console.warn("offer image openai:", e.message);
+    }
+  }
+  return require("../services/imagegen").generateImage(prompt, {
+    aspect: "square", purpose: "photo", target: { width: 720, height: 720 }, keyless: false,
+  });
+};
 
 async function drain() {
   if (running) return;

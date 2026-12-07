@@ -147,17 +147,19 @@ async function test(name, fn) {
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [z]);
     let r = await engine.forUser(z);
     assert.strictEqual(r.offers.length, engine.MIN_CARDS);
-    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Dresses", "Kurtis", "Sarees"]);
-    assert.ok(r.offers.every((o) => o.topic === "fashion" && o.label === "Partner Offer" && o.target.startsWith("https://")));
+    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Dresses", "Heels", "Makeup"]);
+    assert.ok(r.offers.every((o) => o.label === "Partner Offer" && o.target.startsWith("https://")), "each opens a tracked search");
+    assert.deepStrictEqual([...new Set(r.offers.map((o) => o.topic))].sort(), ["beauty", "electronics", "fashion"],
+      "clothes, shoes, beauty and gadgets, not only dresses");
     await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [z]);
     r = await engine.forUser(z);
-    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Shirts", "Jeans", "Sneakers"]);
+    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Shirts", "Sneakers", "Smartphones"]);
     // Their own interests come first and push the fashion picks out.
     await store.addInterest(z, { topic: "electronics", detail: "Laptop" });
     r = await engine.forUser(z);
     assert.strictEqual(r.offers[0].title, "Laptop");
     assert.strictEqual(r.offers.length, engine.MIN_CARDS);
-    assert.ok(!r.offers.some((o) => o.title === "T-Shirts"), "the last pick made room");
+    assert.ok(!r.offers.some((o) => o.title === "Sunglasses"), "the last pick made room");
   });
 
   await test("turned off: nothing is learned or shown, and the choice is recorded", async () => {
