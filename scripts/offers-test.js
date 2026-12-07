@@ -211,7 +211,7 @@ async function test(name, fn) {
     assert.deepStrictEqual(list.map((x) => x.detail), ["Bluetooth Speaker", "Running Shoes"]);
     const offers = (await engine.forUser(u)).offers;
     assert.strictEqual(offers[0].title, "Bluetooth Speaker");
-    assert.match(offers[1].reason, /mentioned running shoes/);
+    assert.match(offers[1].reason, /mentioned Running Shoes/);
     assert.ok(offers.every((x) => x.target.startsWith("https://")), "each opens a search for its item");
   });
 
