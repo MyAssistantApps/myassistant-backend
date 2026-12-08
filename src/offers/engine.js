@@ -347,6 +347,11 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
       if (!gender.fits(g, it.g)) continue;
       const m = merchants.BY_ID.get(it.s);
       if (!m) continue;
+      // EVERY PICK SHOWN HAS ITS PHOTO (owner, 2026-12-08: "the smartwatch
+      // is not loading, nothing is loading"). The pictures ship with the
+      // server (offers/images.js); a pick whose picture is not there yet is
+      // left out rather than shown as a blank card.
+      if (!images.pathFor(it.p, it.k, it.g) && !images.genOn() && !images.stubbed()) continue;
       push(card(m, {
         key: `starter:${it.g}:${it.t.toLowerCase()}`, cashback: cb.has(m.id), topic: it.k, item: it.p, g: it.g,
         title: it.t, body: `On ${m.name}`, reason: "Trending now",
