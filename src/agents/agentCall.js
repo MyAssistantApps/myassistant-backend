@@ -156,8 +156,8 @@ const requireVerified = () => String(process.env.AGENT_CALL_REQUIRE_VERIFIED || 
 /** Whether this account has proved a phone number is theirs. */
 async function phoneVerified(userId) {
   try {
-    const u = await require("../db").one("SELECT phone_verified_at FROM users WHERE id = $1", [Number(userId)]);
-    return Boolean(u && u.phone_verified_at);
+    // Proven, not only typed (users/phoneProof.js).
+    return await require("../users/phoneProof").provenById(userId);
   } catch {
     return true; // the check cannot be made: the per-user and service limits still hold
   }

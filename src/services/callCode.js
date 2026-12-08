@@ -377,7 +377,9 @@ async function check(uid, phone, code, { now = Date.now() } = {}) {
     "UPDATE phone_call_codes SET used_at = $2 WHERE id = $1 AND used_at = 0 RETURNING id",
     [row.id, now]
   );
-  return done ? { ok: true } : { ok: false, error: "This code was already used." };
+  // The channel it went out on: a call is "voice", WhatsApp and SMS "code"
+  // (users/phoneProof.js records how the number was proven).
+  return done ? { ok: true, channel: String(row.channel || "call") } : { ok: false, error: "This code was already used." };
 }
 
 /** Old rows are useless after a day; the scheduler or a test may call this. */

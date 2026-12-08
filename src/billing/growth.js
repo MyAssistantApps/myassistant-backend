@@ -110,7 +110,10 @@ async function codeFor(userId) {
 }
 
 const userRow = (userId) =>
-  one("SELECT id, created_at, phone_verified_at, phone_number, persona FROM users WHERE id = $1", [Number(userId)]);
+  one("SELECT id, created_at, phone_verified_at, phone_verified_method, phone_number, persona FROM users WHERE id = $1", [Number(userId)]);
+
+// A number that was only typed (the testing switch) earns nothing here.
+const { proven, provenSql } = require("../users/phoneProof");
 
 /** A keyed hash of a verified number: the trial's "used" mark. */
 function phoneHash(phone) {
@@ -123,12 +126,12 @@ async function welcome(userId) {
   const c = await config();
   if (!c.welcome) return false;
   const u = await userRow(userId);
-  if (!u || !u.phone_verified_at) return false;
+  if (!proven(u)) return false;
   return store.addPack(userId, c.welcome, { what: "Welcome credits", ref: `welcome-${Number(userId)}` });
 }
 
 async function canRedeem(userId, c, u) {
-  if (!u || !u.phone_verified_at) return false;
+  if (!proven(u)) return false;
   if (Date.now() - Number(u.created_at) > c.redeemDays * 86_400_000) return false;
   return !(await one("SELECT 1 FROM referrals WHERE referred_id = $1", [Number(userId)]));
 }
@@ -146,7 +149,7 @@ async function redeem(userId, code) {
   if (referrer === uid) throw new GrowthError("own", "You cannot use your own invite code.");
   const u = await userRow(uid);
   if (!u) throw new GrowthError("user", "Sign in again to continue.", 401);
-  if (!u.phone_verified_at) throw new GrowthError("phone", "Verify your phone number to use an invite code.");
+  if (!proven(u)) throw new GrowthError("phone", "Verify your phone number to use an invite code.");
   if (await one("SELECT 1 FROM referrals WHERE referred_id = $1", [uid])) {
     throw new GrowthError("used", "An invite code has already been used on this account.");
   }
@@ -174,7 +177,7 @@ async function trialState(userId, c, u, wallet) {
   if (!c.trialDays || !u || !TRIAL_PERSONAS.has(String(u.persona || ""))) return { available: false };
   if (!wallet || wallet.plan !== "free") return { available: false };
   // Only after a verified phone, and once per number (owner, 2026-12-08).
-  if (!u.phone_verified_at || !u.phone_number) {
+  if (!proven(u) || !u.phone_number) {
     return { available: false, needsNumber: true, days: c.trialDays, credits: c.trialCredits, plan: "professional" };
   }
   await migrate();
@@ -215,7 +218,7 @@ function dayBefore(day) {
   return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 async function checkin(userId, c, u, now = Date.now()) {
-  if (!c.streakStep || !u || !u.phone_verified_at) return { days: 0, bonus: 0, justEarned: false };
+  if (!c.streakStep || !proven(u)) return { days: 0, bonus: 0, justEarned: false };
   const uid = Number(userId);
   const today = store.indiaDay(now);
   // One statement decides the day: two requests at once cannot both earn it.
@@ -268,7 +271,7 @@ async function status(userId, { wallet, total, streak } = {}) {
       joined,
       earned: Math.min(joined, c.maxReferrals) * c.referrer,
       canRedeem: await canRedeem(userId, c, u),
-      needsNumber: !(u && u.phone_verified_at),
+      needsNumber: !proven(u),
     },
     trial: await trialState(userId, c, u, wallet),
   };
@@ -280,7 +283,7 @@ async function funnel() {
   const since = Date.now() - 30 * 86_400_000;
   const a = await one(
     `SELECT COUNT(*) FILTER (WHERE created_at > $1)::int AS signups30,
-            COUNT(*) FILTER (WHERE created_at > $1 AND phone_verified_at IS NOT NULL)::int AS verified30
+            COUNT(*) FILTER (WHERE created_at > $1 AND ${provenSql()})::int AS verified30
        FROM users`, [since]);
   const b = await one(
     `SELECT COUNT(DISTINCT user_id) FILTER (WHERE kind = 'spend')::int AS active30,

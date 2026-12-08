@@ -335,6 +335,11 @@ async function test(name, fn) {
     await assert.rejects(service.requestPayout(asha, { upiId: "not a upi id" }), /valid UPI ID/);
     const guest = await mkUser("guest", { verified: false });
     await assert.rejects(service.requestPayout(guest, { upiId: "guest@okaxis" }), /verify your phone/);
+    // A number that was only typed (the testing switch) is not a verified
+    // phone for money leaving (review, 2026-12-08).
+    const typed = await mkUser("typed");
+    await db.run("UPDATE users SET phone_verified_method = 'typed' WHERE id = $1", [typed]);
+    await assert.rejects(service.requestPayout(typed, { upiId: "typed@okaxis" }), /verify your phone/);
   });
 
   await test("the whole available balance is asked for once, even when asked twice at the same moment", async () => {

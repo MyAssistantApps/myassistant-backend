@@ -82,7 +82,7 @@ const lastCode = () => calls[calls.length - 1].code;
     const r1 = await cc.check(A, PHONE, bad);
     assert.strictEqual(r1.ok, false);
     assert.ok(/4 attempts remaining/.test(r1.error), r1.error);
-    assert.deepStrictEqual(await cc.check(A, PHONE, good), { ok: true });
+    assert.deepStrictEqual(await cc.check(A, PHONE, good), { ok: true, channel: "call" });
     assert.strictEqual((await cc.check(A, PHONE, good)).ok, false, "second use");
   });
 
@@ -199,6 +199,9 @@ const lastCode = () => calls[calls.length - 1].code;
       u = await db.findById(A);
       assert.strictEqual(u.phone_number, PHONE);
       assert.ok(u.phone_verified_at);
+      // A code that was delivered and entered is proof, and how is kept.
+      assert.ok(["code", "voice"].includes(u.phone_verified_method), `method: ${u.phone_verified_method}`);
+      assert.strictEqual(ok.json.user.phoneProven, true);
     });
 
     await test("a number another account owns is never rung", async () => {
@@ -241,7 +244,7 @@ const lastCode = () => calls[calls.length - 1].code;
         const row = await db.one("SELECT channel, code_hash FROM phone_call_codes WHERE user_id = $1 ORDER BY id DESC LIMIT 1", [C]);
         assert.strictEqual(row.channel, "whatsapp");
         assert.ok(!row.code_hash.includes(sent[0].code), "only a hash is stored");
-        assert.deepStrictEqual(await cc.check(C, WA_PHONE, sent[0].code), { ok: true });
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, sent[0].code), { ok: true, channel: "whatsapp" });
       });
 
       await test("the voice call can be kept beside WhatsApp, or switched off entirely", () => {
@@ -279,7 +282,7 @@ const lastCode = () => calls[calls.length - 1].code;
         const r = await cc.start(C, WA_PHONE);
         assert.strictEqual(r.channel, "sms");
         assert.strictEqual(texts.length, 1);
-        assert.deepStrictEqual(await cc.check(C, WA_PHONE, texts[0].code), { ok: true });
+        assert.deepStrictEqual(await cc.check(C, WA_PHONE, texts[0].code), { ok: true, channel: "sms" });
         cc._setWhatsApp(async (m) => { sent.push(m); return "w"; });
       });
 

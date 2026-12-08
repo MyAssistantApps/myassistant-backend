@@ -229,9 +229,41 @@ async function atest(name, fn) {
       const ok = await call(B.id, "POST", "/dev-verify", { phone: NUM_A });
       assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
       assert.strictEqual((await row(B.id)).phone_number, NUM_A);
+      // HOW it got there is kept (review, 2026-12-08): a typed number is
+      // attached, so the account can be reached, but it is not PROVEN.
+      const typed = await db.one("SELECT phone_verified_at, phone_verified_method FROM users WHERE id = $1", [B.id]);
+      assert.ok(typed.phone_verified_at);
+      assert.strictEqual(typed.phone_verified_method, "typed");
+      assert.strictEqual(ok.body.user.phoneVerified, true);
+      assert.strictEqual(ok.body.user.phoneProven, false);
+      const proof = require("../src/users/phoneProof");
+      assert.strictEqual(await proof.provenById(B.id), false);
+      // Proven some other way, then typed again: still proven.
+      await db.run("UPDATE users SET phone_verified_method = 'sim' WHERE id = $1", [B.id]);
+      const again = await call(B.id, "POST", "/dev-verify", { phone: NUM_A });
+      assert.strictEqual(again.status, 200);
+      assert.strictEqual(again.body.user.phoneProven, true, "typing a number already proven does not un-prove it");
+      // A DIFFERENT number typed over a proven one is only typed.
+      const other = await call(B.id, "POST", "/dev-verify", { phone: "+919845000077" });
+      assert.strictEqual(other.status, 200, JSON.stringify(other.body));
+      assert.strictEqual(other.body.user.phoneProven, false);
+      await db.run("UPDATE users SET phone_number = $2, phone_verified_method = 'typed' WHERE id = $1", [B.id, NUM_A]);
     } finally {
       delete process.env.ALLOW_DEV_PHONE_VERIFY;
     }
+  });
+
+  await atest("a number verified before the method was recorded stays proven; one with no number is not", async () => {
+    const proof = require("../src/users/phoneProof");
+    assert.strictEqual(proof.proven({ phone_verified_at: 1, phone_verified_method: "" }), true);
+    assert.strictEqual(proof.proven({ phone_verified_at: 1 }), true);
+    assert.strictEqual(proof.proven({ phone_verified_at: 1, phone_verified_method: "sim" }), true);
+    assert.strictEqual(proof.proven({ phone_verified_at: 1, phone_verified_method: "typed" }), false);
+    assert.strictEqual(proof.proven({ phone_verified_at: null, phone_verified_method: "code" }), false);
+    assert.strictEqual(proof.proven(null), false);
+    assert.strictEqual(proof.methodForChannel("call"), "voice");
+    assert.strictEqual(proof.methodForChannel("whatsapp"), "code");
+    assert.strictEqual(proof.methodForChannel("sms"), "code");
   });
 
   await atest("the number step is optional by default (owner, 2026-12-08): Not Now is remembered", async () => {

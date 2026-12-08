@@ -293,6 +293,38 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await assert.rejects(growth.redeem(u, await growth.codeFor(friend)), /Verify your phone number/);
   });
 
+  await test("a number that was only typed earns nothing: no welcome, no invite credits, no trial, no daily gift (review, 2026-12-08)", async () => {
+    await db.run("DELETE FROM billing_settings"); await store.settings(true);
+    const u = await mk("typed");
+    await db.run("UPDATE users SET phone_verified_method = 'typed', persona = 'advocate' WHERE id = $1", [u]);
+    const s = await service.summary(u);
+    assert.strictEqual(s.credits.pack, 0, "no welcome credits");
+    assert.deepStrictEqual([s.invite.needsNumber, s.invite.canRedeem], [true, false]);
+    assert.deepStrictEqual([s.trial.available, s.trial.needsNumber], [false, true]);
+    const host = await mk("typed-host");
+    await assert.rejects(growth.redeem(u, await growth.codeFor(host)), /Verify your phone number/);
+    await assert.rejects(growth.startTrial(u), /Verify your phone number/);
+    const d = await growth.daily(u, Date.parse("2026-12-01T06:00:00Z"));
+    assert.deepStrictEqual([d.days, d.bonus], [0, 0], "no coming-back gift");
+    await store.setSetting("growth", { streakStep: 0 }); // the daily gift has its own test below
+    // The cap that brakes fresh sign-ups treats it as unverified too.
+    const budget = require("../src/ops/budget");
+    budget._reset();
+    const saved = process.env.SPEND_DAILY_USD_UNVERIFIED;
+    process.env.SPEND_DAILY_USD_UNVERIFIED = "0.5";
+    await db.run("INSERT INTO ai_spend (at, user_id, feature, cost_usd) VALUES ($1,$2,'chat',0.6)", [Date.now(), u]);
+    await assert.rejects(budget.check({ path: "/chat/completions", userId: u }), (e) => e.scope === "user");
+    // PROVEN (a code was entered): everything opens, and the welcome arrives.
+    await db.run("UPDATE users SET phone_verified_method = 'code' WHERE id = $1", [u]);
+    budget._reset();
+    await budget.check({ path: "/chat/completions", userId: u });
+    if (saved === undefined) delete process.env.SPEND_DAILY_USD_UNVERIFIED; else process.env.SPEND_DAILY_USD_UNVERIFIED = saved;
+    await db.run("DELETE FROM ai_spend WHERE user_id = $1", [u]);
+    const after = await service.summary(u);
+    assert.strictEqual(after.credits.pack, 200, "the welcome credits, now");
+    assert.deepStrictEqual([after.trial.available, after.invite.needsNumber], [true, false]);
+  });
+
   await test("an invite code: both get credits, once; not your own, not twice, not each other", async () => {
     const host = await mk("host"); const guest = await mk("guest");
     const code = await growth.codeFor(host);

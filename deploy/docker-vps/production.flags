@@ -15,9 +15,11 @@ DATA_DIR=/app/data
 PUBLIC_BASE_URL=https://backend.envisionsit.in
 ALLOW_APP_KEY=false
 AUTH_DISABLED=false
-# On for demos only. MUST be false before a public release (anyone could
-# sign in as any phone number). The test prints a warning while it is on.
-ALLOW_DEV_PHONE_VERIFY=true
+# Off since the 2026-12-09 release (it was on for demos): a number is
+# attached only with proof (the SIM, or a code by WhatsApp, SMS or call).
+# If it is ever turned on again, a typed number still earns no gifts, no
+# trial, no cashback withdrawal and no AI calls (src/users/phoneProof.js).
+ALLOW_DEV_PHONE_VERIFY=false
 ADMIN_KEY=<secret>
 APP_API_KEY=<secret>
 DATABASE_URL=<secret>

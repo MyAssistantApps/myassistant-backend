@@ -118,7 +118,7 @@ async function userSpend(uid, now) {
     const r = await db().one(
       `SELECT COALESCE(SUM(cost_usd),0)::float AS usd,
               COUNT(*) FILTER (WHERE feature = 'voice_session')::int AS sessions,
-              (SELECT phone_verified_at IS NOT NULL FROM users WHERE id = $1) AS verified
+              (SELECT ${require("../users/phoneProof").provenSql()} FROM users WHERE id = $1) AS verified
          FROM ai_spend WHERE user_id = $1 AND at >= $2`,
       [uid, day]
     );

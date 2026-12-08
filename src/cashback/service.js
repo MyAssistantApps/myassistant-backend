@@ -427,8 +427,8 @@ async function requestPayout(userId, { upiId }) {
   if (!cfg.on()) throw new WithdrawError("off", "Cashback is not available yet.", 404);
   const upi = String(upiId || "").trim();
   if (!UPI.test(upi)) throw new WithdrawError("upi", "Please enter a valid UPI ID, for example name@bank.");
-  const u = await require("../db").one("SELECT phone_verified_at FROM users WHERE id = $1", [Number(userId)]);
-  if (!u || !u.phone_verified_at) {
+  // Proven, not only typed (users/phoneProof.js).
+  if (!(await require("../users/phoneProof").provenById(userId))) {
     throw new WithdrawError("phone", "Please verify your phone number before withdrawing cashback.");
   }
   try {

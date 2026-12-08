@@ -25,6 +25,7 @@ const express = require("express");
 const db = require("../db");
 const pnv = require("../services/pnv");
 const callCode = require("../services/callCode");
+const phoneProof = require("../users/phoneProof");
 const { normalizePhone } = require("../users/phone");
 
 const router = express.Router();
@@ -60,7 +61,7 @@ const TAKEN = "This number is already registered to another account.";
  * addressed by number, so reassigning one would redirect a real person's
  * mail. Answers the request itself when it cannot (409) and returns false.
  */
-async function assignNumber(uid, phone, res) {
+async function assignNumber(uid, phone, res, method) {
   const existing = await db.one(
     `SELECT id FROM users WHERE phone_number = $1 LIMIT 1`,
     [phone]
@@ -69,10 +70,19 @@ async function assignNumber(uid, phone, res) {
     res.status(409).json({ error: TAKEN });
     return false;
   }
+  const how = phoneProof.METHODS.has(method) ? method : "typed";
   try {
+    // HOW it was verified is kept with it (users/phoneProof.js). Typing a
+    // number that this account has already PROVEN does not un-prove it.
     await db.run(
-      `UPDATE users SET phone_number = $1, phone_verified_at = $2 WHERE id = $3`,
-      [phone, Date.now(), uid]
+      `UPDATE users SET
+              phone_verified_method = CASE
+                WHEN $4 = 'typed' AND phone_number = $1 AND phone_verified_at IS NOT NULL
+                     AND phone_verified_method <> 'typed' THEN phone_verified_method
+                ELSE $4 END,
+              phone_number = $1, phone_verified_at = $2
+        WHERE id = $3`,
+      [phone, Date.now(), uid, how]
     );
   } catch (e) {
     // The partial unique index is the real guarantee; the SELECT above only
@@ -147,7 +157,7 @@ router.post("/call-verify", async (req, res) => {
   if (!phone) return res.status(400).json({ error: "Please enter a valid phone number." });
   const v = await callCode.check(uid, phone, req.body?.code);
   if (!v.ok) return res.status(400).json({ error: v.error });
-  if (!(await assignNumber(uid, phone, res))) return;
+  if (!(await assignNumber(uid, phone, res, phoneProof.methodForChannel(v.channel)))) return;
   const user = await db.findById(uid);
   res.json({ ok: true, phone, user: db.publicUser(user) });
 });
@@ -190,7 +200,7 @@ router.post("/verify", async (req, res) => {
   if (!(await pnv.claimOnce(v.hash, v.expiresAt))) {
     return res.status(401).json({ error: "This confirmation was already used. Please tap Confirm again." });
   }
-  if (!(await assignNumber(uid, phone, res))) return;
+  if (!(await assignNumber(uid, phone, res, "sim"))) return;
 
   const user = await db.findById(uid);
   res.json({ ok: true, phone, user: db.publicUser(user) });
@@ -260,7 +270,7 @@ router.post("/dev-verify", async (req, res) => {
   }
   devTries.set(uid, [...tries, Date.now()]);
 
-  if (!(await assignNumber(uid, phone, res))) return;
+  if (!(await assignNumber(uid, phone, res, "typed"))) return;
 
   console.warn(`phone: DEV verify (typed) — user ${uid} claimed …${String(phone).slice(-4)}`);
   const user = await db.findById(uid);

@@ -147,6 +147,9 @@ async function init() {
     -- Verification, routes/phone.js)? NULL means
     -- unverified, which the API treats as not having one at all.
     ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_at BIGINT;
+    -- HOW it was verified (users/phoneProof.js): sim | code | voice | typed.
+    -- '' is a number verified before this column existed.
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified_method TEXT NOT NULL DEFAULT '';
     -- TESTING (owner, 2026-12-02): the number step was skipped at
     -- registration. Remembered on the ACCOUNT so signing in again, on any
     -- phone, does not ask again (routes/phone.js POST /skip).
@@ -630,6 +633,9 @@ function publicUser(u) {
     // has to decide what counts as verified.
     phone: u.phone_number || null,
     phoneVerified: Boolean(u.phone_verified_at),
+    // False for a number that was only typed (the testing switch): gifts,
+    // the trial, cashback withdrawals and AI calls need a proven one.
+    phoneProven: require("./users/phoneProof").proven(u),
     // The number step is asked ONCE, at registration (owner, 2026-12-02).
     // An account that skipped it while the testing switch is on is not
     // asked again at sign-in; the skip stops counting when the switch goes
