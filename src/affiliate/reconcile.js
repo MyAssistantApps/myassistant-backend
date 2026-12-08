@@ -57,9 +57,11 @@ async function runOnce({ now = Date.now(), fetchFn = fetch } = {}) {
 function start() {
   if (timer || String(process.env.AFFILIATE_RECONCILE || "").toLowerCase() === "off") return;
   if (!networks.configured().some((a) => typeof a.pull === "function")) return;
-  timer = setInterval(() => runOnce().catch(() => {}), EVERY_MS);
+  // One runner across every server process (infra/leader).
+  const tick = () => require("../infra/leader").exclusive("affiliate.reconcile", () => runOnce()).catch(() => {});
+  timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
-  setTimeout(() => runOnce().catch(() => {}), 5 * 60_000).unref?.();
+  setTimeout(tick, 5 * 60_000).unref?.();
 }
 
 module.exports = { runOnce, start };
