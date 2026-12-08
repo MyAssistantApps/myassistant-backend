@@ -75,6 +75,9 @@ const BY_ID = new Map(MERCHANTS.map((m) => [m.id, m]));
  * or null: only the same host as the partner's url is ever allowed.
  */
 function deepLink(m, target) {
+  // No page asked for: nothing to check (and no exception to pay for:
+  // this runs for every partner on every For You load).
+  if (!target) return null;
   try {
     const u = new URL(String(target || ""));
     const host = new URL(m.url).hostname.replace(/^www\./, "");
@@ -99,21 +102,23 @@ function deepLink(m, target) {
 function trackedUrl(m, target, { clickId } = {}) {
   const dest = deepLink(m, target) || m.url;
   m = { ...m, url: dest };
-  if (m.program === "amazon" && process.env.AMAZON_ASSOCIATE_TAG) {
+  // AMAZON (owner, 2026-12-08): AMAZON_MODE=commission adds our Associates
+  // tag (commission only: Amazon forbids cashback, so it never earns any);
+  // off, the default, opens Amazon plainly, even with a tag set.
+  if (m.program === "amazon" && process.env.AMAZON_ASSOCIATE_TAG && amazonMode() === "commission") {
     const u = new URL(m.url);
     u.searchParams.set("tag", process.env.AMAZON_ASSOCIATE_TAG);
     return { url: u.toString(), tracked: true, network: "amazon" };
   }
-  // NEVER AMAZON THROUGH CUELINKS (owner, 2026-12-03): Cuelinks' Amazon
-  // campaign forbids app traffic ("Conversions would get rejected"), so an
-  // Amazon link without our own Associates tag opens plainly, untracked.
-  if (m.program === "network" && process.env.CUELINKS_CID) {
-    const u = new URL("https://linksredirect.com/");
-    u.searchParams.set("cid", process.env.CUELINKS_CID);
-    u.searchParams.set("source", "linkkit");
-    u.searchParams.set("url", m.url);
-    if (clickId) u.searchParams.set(process.env.CUELINKS_SUBID_PARAM || "subid", clickId);
-    return { url: u.toString(), tracked: true, network: "cuelinks" };
+  // NEVER AMAZON THROUGH A NETWORK (owner, 2026-12-03): Cuelinks' Amazon
+  // campaign forbids app traffic, so it is only ever on its own tag.
+  // Every other partner: the first configured network that runs it
+  // (affiliate/networks, routed by AFFILIATE_ROUTES), our click id as
+  // its sub-id.
+  if (m.program === "network") {
+    const net = require("./networks").routeFor(m);
+    const url = net ? net.wrap(m, m.url, clickId) : null;
+    if (url) return { url, tracked: true, network: net.id };
   }
   // A development server with no affiliate account: network partners count
   // as tracked and open plainly, so cashback can be tried end to end.
@@ -121,6 +126,52 @@ function trackedUrl(m, target, { clickId } = {}) {
     return { url: m.url, tracked: true, network: "sandbox" };
   }
   return { url: m.url, tracked: false, network: "" };
+}
+
+/** AMAZON_MODE: "commission" or "off" (the default). */
+function amazonMode() {
+  const v = String(process.env.AMAZON_MODE || "").trim().toLowerCase();
+  if (v === "commission" || v === "off") return v;
+  return "off";
+}
+
+/**
+ * A SEARCH FOR ONE THING on a partner's own site (owner, 2026-12-07: "even
+ * the affiliate link generation should be automated"). Fed to trackedUrl
+ * as the target, so the user lands on "running shoes" at Myntra with our
+ * tracking on the link. Null when the partner has no search we trust.
+ */
+const enc = encodeURIComponent;
+const slug = (q) => String(q).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const SEARCH = {
+  amazon: (q) => `https://www.amazon.in/s?k=${enc(q)}`,
+  amazonfashion: (q) => `https://www.amazon.in/s?k=${enc(q)}&i=apparel`,
+  flipkart: (q) => `https://www.flipkart.com/search?q=${enc(q)}`,
+  myntra: (q) => `https://www.myntra.com/${slug(q) || "search"}?rawQuery=${enc(q)}`,
+  ajio: (q) => `https://www.ajio.com/search/?text=${enc(q)}`,
+  tatacliq: (q) => `https://www.tatacliq.com/search/?searchCategory=all&text=${enc(q)}`,
+  nykaa: (q) => `https://www.nykaa.com/search/result/?q=${enc(q)}`,
+  purplle: (q) => `https://www.purplle.com/search?q=${enc(q)}`,
+  croma: (q) => `https://www.croma.com/searchB?q=${enc(q)}%3Arelevance&text=${enc(q)}`,
+  reliancedigital: (q) => `https://www.reliancedigital.in/search?q=${enc(q)}`,
+  bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${enc(q)}`,
+  fnp: (q) => `https://www.fnp.com/search?qs=${enc(q)}`,
+  igp: (q) => `https://www.igp.com/search?q=${enc(q)}`,
+  booking: (q) => `https://www.booking.com/searchresults.html?ss=${enc(q)}`,
+};
+
+// The same few hundred searches are built on every For You load: kept.
+const searchMemo = new Map();
+function searchUrl(m, query) {
+  const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const f = m && SEARCH[m.id];
+  if (!q || !f) return null;
+  const k = `${m.id}|${q}`;
+  if (searchMemo.has(k)) return searchMemo.get(k);
+  const url = deepLink(m, f(q));
+  if (searchMemo.size > 5000) searchMemo.clear();
+  searchMemo.set(k, url);
+  return url;
 }
 
 /** The list the app shows (no tracking ids in it). */
@@ -135,4 +186,4 @@ function catalogue() {
   }));
 }
 
-module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink };
+module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH, amazonMode };

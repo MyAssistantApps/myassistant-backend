@@ -1,0 +1,301 @@
+/**
+ * AFFILIATE NETWORK ADAPTERS — `npm run test:networks`.
+ *
+ * Part 1 (always): each network's link carries our click id as its own
+ * sub-id parameter and lands on the page asked for; routing picks the
+ * configured network (AFFILIATE_ROUTES first); Amazon is untracked unless
+ * AMAZON_MODE=commission and never earns cashback; each network's postback
+ * is read under its own field names and status words.
+ *
+ * Part 2 (only with DATABASE_URL, a THROWAWAY database): a postback per
+ * network over HTTP (a wrong secret is a 404), the same purchase twice is
+ * one row, and the reconcile records what a postback missed exactly once.
+ */
+const hasDb = Boolean(process.env.DATABASE_URL);
+process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@localhost:5432/test";
+process.env.JWT_SECRET = process.env.JWT_SECRET || "networks-test-secret-networks-test-secret-01";
+
+const assert = require("assert");
+const express = require("express");
+
+const KEYS = ["CASHBACK", "CASHBACK_HOOK_SECRET", "CASHBACK_SANDBOX", "CUELINKS_CID", "CUELINKS_API_KEY", "CUELINKS_SUBID_PARAM",
+  "ADMITAD_LINKS", "ADMITAD_CLIENT_ID", "ADMITAD_CLIENT_SECRET", "VCOMMISSION_AFF_ID", "VCOMMISSION_OFFERS",
+  "INVOLVEASIA_AFF_ID", "INVOLVEASIA_OFFERS", "INRDEALS_LINKS", "IMPACT_LINKS", "AWIN_PUBLISHER_ID", "AWIN_MERCHANTS",
+  "AFFILIATE_ROUTES", "AMAZON_ASSOCIATE_TAG", "AMAZON_MODE", "CASHBACK_NETWORKS"];
+function env(set) {
+  for (const k of KEYS) delete process.env[k];
+  Object.assign(process.env, set);
+}
+
+/** Every network set up, each running a different partner. */
+const ALL = {
+  CUELINKS_CID: "777",
+  ADMITAD_LINKS: JSON.stringify({ ajio: "https://ad.admitad.com/g/abc123/" }),
+  VCOMMISSION_AFF_ID: "55", VCOMMISSION_OFFERS: JSON.stringify({ agoda: "901" }),
+  INVOLVEASIA_AFF_ID: "66", INVOLVEASIA_OFFERS: JSON.stringify({ purplle: "902" }),
+  INRDEALS_LINKS: JSON.stringify({ croma: "https://inr.deals/track?id=ab&src=app&url={url}&subid={click}" }),
+  IMPACT_LINKS: JSON.stringify({ tatacliq: "https://tatacliq.sjv.io/c/1/2/3" }),
+  AWIN_PUBLISHER_ID: "4242", AWIN_MERCHANTS: JSON.stringify({ booking: "6776" }),
+};
+
+const merchants = require("../src/affiliate/merchants");
+const networks = require("../src/affiliate/networks");
+const service = require("../src/cashback/service");
+
+let passed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    console.error(`  FAIL ${name}\n       ${e.stack || e.message}`);
+    process.exitCode = 1;
+  }
+}
+const M = (id) => merchants.BY_ID.get(id);
+const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
+
+(async () => {
+  console.log("\nnetworks — links");
+
+  await test("nothing set up: every link opens untracked, exactly as before", () => {
+    env({});
+    for (const m of merchants.MERCHANTS) {
+      const t = merchants.trackedUrl(m, null, { clickId: "c1" });
+      assert.strictEqual(t.tracked, false, m.id);
+      assert.strictEqual(t.url, m.url);
+    }
+    assert.strictEqual(networks.configured().length, 0);
+  });
+
+  await test("each network: our click id as its own sub-id, and the page asked for", () => {
+    env(ALL);
+    const cases = [
+      ["myntra", "cuelinks", (u) => u.hostname === "linksredirect.com" && u.searchParams.get("cid") === "777"
+        && u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === page("myntra")],
+      ["ajio", "admitad", (u) => u.pathname === "/g/abc123/" && u.searchParams.get("subid") === "CLK"
+        && u.searchParams.get("ulp") === page("ajio")],
+      ["agoda", "vcommission", (u) => u.searchParams.get("offer_id") === "901" && u.searchParams.get("aff_id") === "55"
+        && u.searchParams.get("aff_sub") === "CLK" && u.searchParams.get("url") === page("agoda")],
+      ["purplle", "involveasia", (u) => u.hostname === "invol.co" && u.searchParams.get("offer_id") === "902"
+        && u.searchParams.get("aff_sub") === "CLK"],
+      ["croma", "inrdeals", (u) => u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === page("croma")],
+      ["tatacliq", "impact", (u) => u.searchParams.get("subId1") === "CLK" && u.searchParams.get("u") === page("tatacliq")],
+      ["booking", "awin", (u) => u.searchParams.get("awinmid") === "6776" && u.searchParams.get("awinaffid") === "4242"
+        && u.searchParams.get("clickref") === "CLK" && u.searchParams.get("ued") === page("booking")],
+    ];
+    for (const [id, net, ok] of cases) {
+      const t = merchants.trackedUrl(M(id), page(id), { clickId: "CLK" });
+      assert.strictEqual(t.network, net, id);
+      assert.strictEqual(t.tracked, true, id);
+      assert.ok(ok(new URL(t.url)), `${id}: ${t.url}`);
+    }
+    assert.strictEqual(networks.configured().length, 7);
+  });
+
+  await test("a page on another site is never wrapped: the partner's home page is used instead", () => {
+    env(ALL);
+    const t = merchants.trackedUrl(M("ajio"), "https://evil.example/x", { clickId: "CLK" });
+    assert.strictEqual(new URL(t.url).searchParams.get("ulp"), M("ajio").url);
+  });
+
+  await test("routing: a brand's own programme first, Cuelinks for the rest, AFFILIATE_ROUTES overrides", () => {
+    env(ALL);
+    assert.strictEqual(networks.routeFor(M("ajio")).id, "admitad");
+    assert.strictEqual(networks.routeFor(M("nykaa")).id, "cuelinks");
+    env({ ...ALL, AFFILIATE_ROUTES: JSON.stringify({ ajio: ["cuelinks"] }) });
+    assert.strictEqual(networks.routeFor(M("ajio")).id, "cuelinks");
+    // A route to a network that is not set up falls through to one that is.
+    env({ ...ALL, CUELINKS_CID: "", AFFILIATE_ROUTES: JSON.stringify({ ajio: ["cuelinks"] }) });
+    assert.strictEqual(networks.routeFor(M("ajio")).id, "admitad");
+    assert.strictEqual(networks.routeFor(M("nykaa")), null);
+  });
+
+  await test("Amazon: untracked by default even with a tag; AMAZON_MODE=commission tags it; never cashback", () => {
+    env({ ...ALL, AMAZON_ASSOCIATE_TAG: "ours-21" });
+    let t = merchants.trackedUrl(M("amazon"), null, { clickId: "CLK" });
+    assert.strictEqual(t.tracked, false);
+    assert.strictEqual(merchants.amazonMode(), "off");
+    env({ ...ALL, AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission", CASHBACK: "on" });
+    t = merchants.trackedUrl(M("amazon"), null, { clickId: "CLK" });
+    assert.strictEqual(new URL(t.url).searchParams.get("tag"), "ours-21");
+    assert.ok(!t.url.includes("CLK"), "no sub-id on Amazon");
+    assert.strictEqual(service.eligible(M("amazon"), null), false, "Amazon never earns cashback");
+    assert.ok(!merchants.trackedUrl(M("amazonfashion"), null).url.includes("linksredirect"), "never through a network");
+  });
+
+  console.log("\nnetworks — postbacks");
+
+  await test("each network's postback is read under its own names and status words", () => {
+    env(ALL);
+    const cases = [
+      ["cuelinks", { id: "CL1", sub_id: "c-1", user_commission: "120.50", sale_amount: "2,410", status: "payable", store_name: "Myntra" },
+        { networkTxnId: "CL1", clickId: "c-1", commissionPaise: 12050, salePaise: 241000, status: "confirmed", merchantName: "Myntra" }],
+      ["cuelinks", { id: "CL2", sub_id: "c-1", user_commission: "1", status: "validated" }, { status: "pending" }],
+      ["admitad", { action_id: "AD1", subid: "c-2", payment_sum: "45", order_sum: "900", status: "approved", offer_name: "AJIO" },
+        { networkTxnId: "AD1", clickId: "c-2", commissionPaise: 4500, status: "pending", merchantName: "AJIO" }],
+      ["admitad", { action_id: "AD2", subid: "c-2", status: "declined" }, { status: "rejected" }],
+      ["admitad", { action_id: "AD3", subid: "c-2", status: "approved_but_stalled" }, { status: "pending" }],
+      ["vcommission", { transaction_id: "VC1", aff_sub: "c-3", payout: "30", sale_amount: "600", status: "approved", offer_name: "Agoda" },
+        { networkTxnId: "VC1", clickId: "c-3", commissionPaise: 3000, status: "pending" }],
+      ["involveasia", { conversion_id: "IA1", aff_sub: "c-4", payout_local: "12", conversion_status: "rejected" },
+        { networkTxnId: "IA1", clickId: "c-4", commissionPaise: 1200, status: "rejected" }],
+      ["impact", { ActionId: "IM1", SubId1: "c-5", Payout: "9.99", Status: "REVERSED" }, { networkTxnId: "IM1", clickId: "c-5", status: "rejected" }],
+      ["awin", { transactionId: "AW1", clickRef: "c-6", commission: "88", transactionAmount: "1000", merchantName: "Booking.com" },
+        { networkTxnId: "AW1", clickId: "c-6", commissionPaise: 8800, salePaise: 100000, status: "pending" }],
+      ["inrdeals", { transaction_id: "IN1", subid: "c-7", commission: "5", status: "paid" }, { networkTxnId: "IN1", clickId: "c-7", status: "confirmed" }],
+    ];
+    for (const [net, src, want] of cases) {
+      const r = service.readReport(net, src);
+      for (const [k, v] of Object.entries(want)) assert.strictEqual(r[k], v, `${net} ${k}: ${JSON.stringify(src)}`);
+    }
+  });
+
+  await test("every configured network can report; one that is not set up cannot", () => {
+    env(ALL);
+    for (const id of ["cuelinks", "admitad", "vcommission", "involveasia", "inrdeals", "impact", "awin"]) {
+      assert.ok(service.networks().includes(id), id);
+    }
+    env({ CUELINKS_CID: "777" });
+    assert.ok(!service.networks().includes("admitad"));
+  });
+
+  if (!hasDb) {
+    console.log(`\n${passed} passed (database part skipped: set DATABASE_URL to a throwaway database)`);
+    return;
+  }
+
+  console.log("\nnetworks — with a database");
+  const db = require("../src/db");
+  await db.init();
+  const store = require("../src/cashback/store");
+  await store.migrate();
+  const tag = String(Date.now()).slice(-7);
+  const uid = Number((await db.one(
+    `INSERT INTO users (email, name, persona, profession, created_at) VALUES ($1,'Net','personal','',$2) RETURNING id`,
+    [`net-${tag}@example.test`, Date.now()])).id);
+  const click = async (merchant, network) => {
+    const id = store.newClickId();
+    await store.recordClick({ userId: uid, merchant, tracked: true, network, clickId: id });
+    return id;
+  };
+  const SECRET = "n".repeat(48);
+
+  await test("over HTTP: each network's postback is recorded once; a wrong secret is a 404", async () => {
+    env({ ...ALL, CASHBACK: "on", CASHBACK_HOOK_SECRET: SECRET });
+    const app = express();
+    app.use(express.json());
+    app.use("/cashback", require("../src/cashback/routes").hooks);
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    const base = `http://127.0.0.1:${server.address().port}/cashback`;
+    try {
+      const c = await click("ajio", "admitad");
+      const q = new URLSearchParams({ action_id: `AD-${tag}`, subid: c, payment_sum: "45", order_sum: "900", status: "pending", offer_name: "AJIO" });
+      assert.strictEqual((await fetch(`${base}/admitad/hook/${"x".repeat(48)}?${q}`)).status, 404, "wrong secret");
+      let r = await (await fetch(`${base}/admitad/hook/${SECRET}?${q}`)).json();
+      assert.strictEqual(r.ok, true);
+      const again = await (await fetch(`${base}/admitad/hook/${SECRET}?${q}`)).json();
+      assert.strictEqual(again.id, r.id, "the same purchase twice is one row");
+      const row = await store.txnById(r.id);
+      assert.strictEqual(row.userId, uid, "matched to the user by the click id");
+      assert.strictEqual(row.merchant, "ajio");
+      assert.strictEqual(row.commissionPaise, 4500);
+      assert.strictEqual(row.cashbackPaise, 4500, "100% to the user (owner, 2026-12-08)");
+      // Awin posts JSON.
+      const c2 = await click("booking", "awin");
+      r = await (await fetch(`${base}/awin/hook/${SECRET}`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ transactionId: `AW-${tag}`, clickRef: c2, commission: "88", transactionAmount: "1000", merchantName: "Booking.com" }) })).json();
+      assert.strictEqual((await store.txnById(r.id)).merchant, "booking");
+      // A network that is not set up has no URL.
+      env({ CASHBACK: "on", CASHBACK_HOOK_SECRET: SECRET, CUELINKS_CID: "777" });
+      assert.strictEqual((await fetch(`${base}/admitad/hook/${SECRET}?${q}`)).status, 404);
+    } finally {
+      server.close();
+    }
+  });
+
+  await test("reconcile: a purchase a postback missed is recorded once, and an update moves it on", async () => {
+    env({ ...ALL, CASHBACK: "on", CUELINKS_API_KEY: "k" });
+    const c = await click("myntra", "cuelinks");
+    let status = "pending";
+    const calls = [];
+    const fetchFn = async (u, opts) => {
+      calls.push({ url: String(u), auth: opts && opts.headers && opts.headers.Authorization });
+      return { ok: true, json: async () => ({ transactions: [
+        { id: `CLR-${tag}`, sub_id: c, user_commission: "75", sale_amount: "1500", status, store_name: "Myntra" }] }) };
+    };
+    const reconcile = require("../src/affiliate/reconcile");
+    let out = await reconcile.runOnce({ fetchFn });
+    assert.strictEqual(out.cuelinks.recorded, 1);
+    assert.strictEqual(calls[0].auth, "Token k");
+    assert.match(calls[0].url, /updated_since=/);
+    out = await reconcile.runOnce({ fetchFn });
+    assert.strictEqual(out.cuelinks.recorded, 0, "seen again: nothing new");
+    status = "payable";
+    out = await reconcile.runOnce({ fetchFn });
+    assert.strictEqual(out.cuelinks.recorded, 1, "the status moved on");
+    const row = await db.one("SELECT status, user_id FROM cashback_txns WHERE network = 'cuelinks' AND network_txn_id = $1", [`CLR-${tag}`]);
+    assert.strictEqual(row.status, "confirmed");
+    assert.strictEqual(Number(row.user_id), uid);
+    // A network whose API fails is reported, not thrown.
+    out = await reconcile.runOnce({ fetchFn: async () => ({ ok: false, status: 503 }) });
+    assert.match(out.cuelinks.error, /503/);
+  });
+
+  await test("admin stats: clicks, purchases and commission per network and partner; settings by name only", async () => {
+    env({ ...ALL, CASHBACK: "on" });
+    const app = express();
+    app.use("/c", require("../src/cashback/admin"));
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const j = await (await fetch(`http://127.0.0.1:${server.address().port}/c/stats?days=1`)).json();
+      const ad = j.byNetwork.find((x) => x.network === "admitad");
+      assert.ok(ad.clicks >= 1 && ad.purchases >= 1 && ad.commissionPaise >= 4500, JSON.stringify(ad));
+      assert.ok(j.byPartner.some((x) => x.merchant === "ajio" && x.network === "admitad"));
+      const cl = j.networks.find((x) => x.id === "cuelinks");
+      assert.strictEqual(cl.configured, true);
+      assert.deepStrictEqual(cl.settings.map((x) => x.name), ["CUELINKS_CID", "CUELINKS_API_KEY"]);
+      assert.ok(!JSON.stringify(j).includes("777"), "no setting's value is ever shown");
+      assert.strictEqual(j.amazonMode, "off");
+    } finally {
+      server.close();
+    }
+  });
+
+  await test("before paying: a UPI ID another account used and a brand-new account are flagged, never refused", async () => {
+    env({ ...ALL, CASHBACK: "on" });
+    const other = Number((await db.one(
+      `INSERT INTO users (email, name, persona, profession, created_at) VALUES ($1,'Other','personal','',$2) RETURNING id`,
+      [`net2-${tag}@example.test`, Date.now()])).id);
+    const upi = `shared${tag}@okaxis`;
+    await db.run(`INSERT INTO cashback_payouts (user_id, amount_paise, upi_id, status, requested_at) VALUES ($1, 5000, $2, 'paid', $3)`,
+      [other, upi, Date.now()]);
+    const risk = await service.payoutRisk({ userId: uid, upiId: upi.toUpperCase(), amountPaise: 5000 });
+    assert.deepStrictEqual(risk.sharedUpi, [other]);
+    assert.ok(risk.flags.some((f) => /UPI also used by 1 other account/.test(f)));
+    assert.ok(risk.flags.includes("account under 7 days old"));
+    const clean = await service.payoutRisk({ userId: uid, upiId: `solo${tag}@okaxis`, amountPaise: 5000 });
+    assert.deepStrictEqual(clean.sharedUpi, []);
+  });
+
+  await test("the offer-picture allowance counts today's pictures on disk, so a restart does not reset it", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const os = require("os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "img-count-"));
+    process.env.DATA_DIR = dir;
+    delete require.cache[require.resolve("../src/offers/images")];
+    const images = require("../src/offers/images");
+    fs.mkdirSync(images.DIR, { recursive: true });
+    for (const n of ["a", "b", "c"]) fs.writeFileSync(path.join(images.DIR, `${n}.jpg`), "x");
+    const old = path.join(images.DIR, "old.jpg");
+    fs.writeFileSync(old, "x");
+    fs.utimesSync(old, new Date(Date.now() - 3 * 86_400_000), new Date(Date.now() - 3 * 86_400_000));
+    assert.strictEqual(images._countToday(), 3);
+  });
+
+  console.log(`\n${passed} passed`);
+  await db.pool?.end?.().catch(() => {});
+  process.exit(process.exitCode || 0);
+})();

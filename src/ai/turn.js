@@ -159,6 +159,11 @@ async function recordTurn(uid, body) {
       require("../memory/learning").afterTurn(uid, { user, reply: cut ? "" : reply, prevReply });
     } catch (_) {}
   }
+  // INTERESTS LEARNED AUTOMATICALLY (offers/learn.js, owner 2026-12-07):
+  // "I want to buy running shoes" → an offer for running shoes on Home.
+  if (spoken && user.trim()) {
+    try { require("../offers/learn").fromTurn(uid, user); } catch (_) {}
+  }
   if (reply.trim()) {
     recent.append(uid, "assistant", kept, { ...meta, latencyMs, tools });
     // CLOSE THE LEDGER: every action this turn took carries the answer.
