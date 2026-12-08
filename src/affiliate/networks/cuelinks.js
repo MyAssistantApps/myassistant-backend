@@ -8,6 +8,10 @@
  * Postback: dashboard → Transaction Update webhook →
  *   /cashback/cuelinks/hook/<CASHBACK_HOOK_SECRET>
  * Statuses: pending, validated, payable, invoice_raised, paid, rejected.
+ *
+ * A purchase is filed under Cuelinks' transaction_id and credited at its
+ * commission, in the webhook and in the transactions API alike
+ * (cashback/service.js FIXED); never under "id" or at "user_commission".
  */
 const { env } = require("./common");
 
@@ -29,8 +33,6 @@ module.exports = {
   },
   fields: {
     click: ["sub_id", "subid"],
-    txn: ["id", "transaction_id"],
-    commission: ["user_commission", "commission"],
     sale: ["sale_amount"],
     merchant: ["store_name", "campaign_name", "store"],
     when: ["transaction_date", "created_at"],

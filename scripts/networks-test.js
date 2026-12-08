@@ -129,20 +129,26 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
 
   await test("each network's postback is read under its own names and status words", () => {
     env(ALL);
+    // The purchase's id is transaction_id and our commission is commission,
+    // for every network (review, 2026-12-08); the rest by its own names.
     const cases = [
-      ["cuelinks", { id: "CL1", sub_id: "c-1", user_commission: "120.50", sale_amount: "2,410", status: "payable", store_name: "Myntra" },
+      ["cuelinks", { transaction_id: "CL1", id: "900001", sub_id: "c-1", commission: "120.50", user_commission: "96.40", sale_amount: "2,410", status: "payable", store_name: "Myntra" },
         { networkTxnId: "CL1", clickId: "c-1", commissionPaise: 12050, salePaise: 241000, status: "confirmed", merchantName: "Myntra" }],
-      ["cuelinks", { id: "CL2", sub_id: "c-1", user_commission: "1", status: "validated" }, { status: "pending" }],
-      ["admitad", { action_id: "AD1", subid: "c-2", payment_sum: "45", order_sum: "900", status: "approved", offer_name: "AJIO" },
-        { networkTxnId: "AD1", clickId: "c-2", commissionPaise: 4500, status: "pending", merchantName: "AJIO" }],
-      ["admitad", { action_id: "AD2", subid: "c-2", status: "declined" }, { status: "rejected" }],
-      ["admitad", { action_id: "AD3", subid: "c-2", status: "approved_but_stalled" }, { status: "pending" }],
-      ["vcommission", { transaction_id: "VC1", aff_sub: "c-3", payout: "30", sale_amount: "600", status: "approved", offer_name: "Agoda" },
+      ["cuelinks", { transaction_id: "CL2", sub_id: "c-1", commission: "1", status: "validated" }, { status: "pending" }],
+      // Only "id", or only "user_commission": not read as the id or the amount.
+      ["cuelinks", { id: "900002", sub_id: "c-1", user_commission: "50", status: "payable" }, { networkTxnId: "", commissionPaise: null }],
+      ["admitad", { transaction_id: "AD1", subid: "c-2", commission: "45", sale_amount: "900", status: "approved", store: "AJIO", currency: "INR" },
+        { networkTxnId: "AD1", clickId: "c-2", commissionPaise: 4500, status: "confirmed", merchantName: "AJIO", currency: "INR" }],
+      ["admitad", { transaction_id: "AD2", subid: "c-2", status: "declined" }, { status: "rejected" }],
+      ["admitad", { transaction_id: "AD3", subid: "c-2", status: "approved_but_stalled" }, { status: "pending" }],
+      ["admitad", { transaction_id: "AD4", subid: "c-2", status: "pending" }, { status: "pending" }],
+      // "approved" confirms on Admitad only: elsewhere the network has not paid us yet.
+      ["vcommission", { transaction_id: "VC1", aff_sub: "c-3", commission: "30", sale_amount: "600", status: "approved", store: "Agoda" },
         { networkTxnId: "VC1", clickId: "c-3", commissionPaise: 3000, status: "pending" }],
-      ["involveasia", { conversion_id: "IA1", aff_sub: "c-4", payout_local: "12", conversion_status: "rejected" },
+      ["involveasia", { transaction_id: "IA1", aff_sub: "c-4", commission: "12", conversion_status: "rejected" },
         { networkTxnId: "IA1", clickId: "c-4", commissionPaise: 1200, status: "rejected" }],
-      ["impact", { ActionId: "IM1", SubId1: "c-5", Payout: "9.99", Status: "REVERSED" }, { networkTxnId: "IM1", clickId: "c-5", status: "rejected" }],
-      ["awin", { transactionId: "AW1", clickRef: "c-6", commission: "88", transactionAmount: "1000", merchantName: "Booking.com" },
+      ["impact", { transaction_id: "IM1", SubId1: "c-5", commission: "9.99", Status: "REVERSED" }, { networkTxnId: "IM1", clickId: "c-5", status: "rejected" }],
+      ["awin", { transaction_id: "AW1", clickRef: "c-6", commission: "88", transactionAmount: "1000", merchantName: "Booking.com" },
         { networkTxnId: "AW1", clickId: "c-6", commissionPaise: 8800, salePaise: 100000, status: "pending" }],
       ["inrdeals", { transaction_id: "IN1", subid: "c-7", commission: "5", status: "paid" }, { networkTxnId: "IN1", clickId: "c-7", status: "confirmed" }],
     ];
@@ -191,7 +197,7 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     const base = `http://127.0.0.1:${server.address().port}/cashback`;
     try {
       const c = await click("ajio", "admitad");
-      const q = new URLSearchParams({ action_id: `AD-${tag}`, subid: c, payment_sum: "45", order_sum: "900", status: "pending", offer_name: "AJIO" });
+      const q = new URLSearchParams({ transaction_id: `AD-${tag}`, subid: c, commission: "45", sale_amount: "900", status: "pending", store: "AJIO" });
       assert.strictEqual((await fetch(`${base}/admitad/hook/${"x".repeat(48)}?${q}`)).status, 404, "wrong secret");
       let r = await (await fetch(`${base}/admitad/hook/${SECRET}?${q}`)).json();
       assert.strictEqual(r.ok, true);
@@ -205,7 +211,7 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
       // Awin posts JSON.
       const c2 = await click("booking", "awin");
       r = await (await fetch(`${base}/awin/hook/${SECRET}`, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ transactionId: `AW-${tag}`, clickRef: c2, commission: "88", transactionAmount: "1000", merchantName: "Booking.com" }) })).json();
+        body: JSON.stringify({ transaction_id: `AW-${tag}`, clickRef: c2, commission: "88", transactionAmount: "1000", merchantName: "Booking.com" }) })).json();
       assert.strictEqual((await store.txnById(r.id)).merchant, "booking");
       // A network that is not set up has no URL.
       env({ CASHBACK: "on", CASHBACK_HOOK_SECRET: SECRET, CUELINKS_CID: "777" });
@@ -223,7 +229,7 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     const fetchFn = async (u, opts) => {
       calls.push({ url: String(u), auth: opts && opts.headers && opts.headers.Authorization });
       return { ok: true, json: async () => ({ transactions: [
-        { id: `CLR-${tag}`, sub_id: c, user_commission: "75", sale_amount: "1500", status, store_name: "Myntra" }] }) };
+        { transaction_id: `CLR-${tag}`, id: 4242, sub_id: c, commission: "75", user_commission: "60", sale_amount: "1500", status, store_name: "Myntra" }] }) };
     };
     const reconcile = require("../src/affiliate/reconcile");
     let out = await reconcile.runOnce({ fetchFn });
@@ -241,6 +247,90 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     // A network whose API fails is reported, not thrown.
     out = await reconcile.runOnce({ fetchFn: async () => ({ ok: false, status: 503 }) });
     assert.match(out.cuelinks.error, /503/);
+  });
+
+  // Review, 2026-12-08: the adapter read "id" before "transaction_id" (and
+  // "user_commission" before "commission") while existing rows were filed
+  // under transaction_id, so a second report of one purchase made a second
+  // row that could be withdrawn as well.
+  await test("one purchase through the postback, the reconcile and the postback again is ONE row at ONE amount", async () => {
+    env({ ...ALL, CASHBACK: "on", CASHBACK_HOOK_SECRET: SECRET, CUELINKS_API_KEY: "k" });
+    const app = express();
+    app.use(express.json());
+    app.use("/cashback", require("../src/cashback/routes").hooks);
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    const hook = `http://127.0.0.1:${server.address().port}/cashback/cuelinks/hook/${SECRET}`;
+    const txn = `ONE-${tag}`;
+    const c = await click("myntra", "cuelinks");
+    // What Cuelinks says about the purchase, by webhook and by API alike:
+    // its own row number ("id") beside the transaction's id, and two amounts.
+    const report = (status) => ({ transaction_id: txn, id: 7700123, sub_id: c, commission: "75", user_commission: "60",
+      sale_amount: "1500", status, store_name: "Myntra" });
+    const post = async (body) => fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const rows = () => db.query(
+      `SELECT network_txn_id, commission_paise, cashback_paise, status FROM cashback_txns
+        WHERE user_id = $1 AND click_id = $2`, [uid, c]);
+    try {
+      const first = await (await post(report("pending"))).json();
+      assert.strictEqual(first.ok, true, JSON.stringify(first));
+      const reconcile = require("../src/affiliate/reconcile");
+      const fetchFn = async () => ({ ok: true, json: async () => ({ transactions: [report("payable")] }) });
+      const out = await reconcile.runOnce({ fetchFn });
+      assert.strictEqual(out.cuelinks.failed, 0);
+      const again = await (await post(report("payable"))).json();
+      assert.strictEqual(again.id, first.id, "the same row each time");
+      const got = await rows();
+      assert.strictEqual(got.length, 1, `one purchase, ${got.length} rows`);
+      assert.deepStrictEqual([got[0].network_txn_id, Number(got[0].commission_paise), Number(got[0].cashback_paise), got[0].status],
+        [txn, 7500, 7500, "confirmed"], "filed under transaction_id, at commission");
+      // A report with no transaction_id is refused; it is not filed under "id".
+      const bare = await post({ id: 7700123, sub_id: c, commission: "75", status: "payable", store_name: "Myntra" });
+      assert.strictEqual(bare.status, 400);
+      const none = await reconcile.runOnce({ fetchFn: async () => ({ ok: true, json: async () => ({ transactions: [
+        { id: 7700123, sub_id: c, user_commission: "60", status: "payable", store_name: "Myntra" }] }) }) });
+      assert.strictEqual(none.cuelinks.failed, 1);
+      assert.strictEqual((await rows()).length, 1, "still one row");
+      const sum = await service.summary(uid);
+      assert.ok(sum, "the summary still reads");
+    } finally {
+      server.close();
+    }
+  });
+
+  await test("Admitad: approved confirms the cashback, its API rows are read as its postback is, and dollars are refused", async () => {
+    env({ ...ALL, CASHBACK: "on", CASHBACK_HOOK_SECRET: SECRET, ADMITAD_CLIENT_ID: "id", ADMITAD_CLIENT_SECRET: "secret" });
+    const admitad = require("../src/affiliate/networks/admitad");
+    const c = await click("ajio", "admitad");
+    const txn = `ADM-${tag}`;
+    // The postback first (pending), under our names...
+    let r = await service.recordConversion(service.readReport("admitad",
+      { transaction_id: txn, subid: c, commission: "45", sale_amount: "900", status: "pending", store: "AJIO", currency: "INR" }));
+    assert.strictEqual(r.created, true);
+    // ...then the statistics API says approved, under ITS names.
+    const fetchFn = async (u) => (/token/.test(String(u))
+      ? { ok: true, json: async () => ({ access_token: "t" }) }
+      : { ok: true, json: async () => ({ results: [
+        { action_id: txn, id: 555, subid: c, payment: "45", cart: "900", status: "approved", advcampaign_name: "AJIO", currency: "INR" },
+        { action_id: `${txn}-USD`, subid: c, payment: "5", cart: "60", status: "approved", advcampaign_name: "AJIO", currency: "USD" }] }) });
+    const rows = await admitad.pull({ since: Date.now() - 86_400_000, fetchFn });
+    assert.deepStrictEqual(Object.keys(rows[0]).sort(),
+      ["commission", "currency", "date", "sale_amount", "status", "store", "subid", "transaction_id"]);
+    const out = await require("../src/affiliate/reconcile").runOnce({ fetchFn });
+    assert.strictEqual(out.admitad.recorded, 1, "the approval moved the one row on");
+    assert.strictEqual(out.admitad.failed, 1, "the dollar purchase was refused");
+    const got = await db.query("SELECT network_txn_id, status, commission_paise FROM cashback_txns WHERE click_id = $1", [c]);
+    assert.strictEqual(got.length, 1);
+    assert.deepStrictEqual([got[0].network_txn_id, got[0].status, Number(got[0].commission_paise)], [txn, "confirmed", 4500]);
+    await assert.rejects(service.recordConversion(service.readReport("admitad",
+      { transaction_id: `${txn}-EUR`, subid: c, commission: "9", status: "approved", currency: "eur" })), /only INR/);
+    // The alert is written off the report's path: give it a moment.
+    let alert = null;
+    for (let i = 0; i < 20 && !alert; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      alert = await db.one("SELECT summary FROM developer_feedback WHERE summary LIKE 'A purchase was reported in%' ORDER BY id DESC LIMIT 1");
+    }
+    assert.ok(alert, "the admin inbox was told");
+    assert.match(alert.summary, /in (USD|EUR), not INR/);
   });
 
   await test("admin stats: clicks, purchases and commission per network and partner; settings by name only", async () => {

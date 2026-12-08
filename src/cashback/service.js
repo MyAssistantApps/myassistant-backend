@@ -105,17 +105,39 @@ const FIELDS = {
   status: ["status", "conversion_status"],
   merchant: ["store", "store_name", "merchant", "campaign", "campaign_name"],
   when: ["transaction_date", "conversion_time", "date", "timestamp"],
+  currency: ["currency", "currency_code"],
 };
 
+/**
+ * ONE NAME FOR THE PURCHASE'S ID, ONE FOR OUR COMMISSION (review,
+ * 2026-12-08). A purchase is one row because (network, id) is unique. With
+ * a list of names to try, the Cuelinks adapter read "id" before
+ * "transaction_id" while every existing row was filed under
+ * transaction_id: the next report of the same purchase made a SECOND row,
+ * perhaps already confirmed, that could be withdrawn as well. The same for
+ * the amount: "user_commission" was read before "commission".
+ *
+ * So these two are never guessed. Every network reports them as
+ * transaction_id and commission: in a postback we write those names into
+ * the URL we give the network, and an adapter's pull() hands back its API
+ * rows under the same names (its normalize). CASHBACK_HOOK_FIELDS can
+ * rename them (its first name only). A report without the field is
+ * refused; it is never filed under some other id.
+ */
+const FIXED = { txn: "transaction_id", commission: "commission" };
+
 function fieldNames(network = "") {
-  // The network's own names (affiliate/networks) are tried first.
+  // The network's own names (affiliate/networks) are tried first, for the
+  // fields where a wrong guess cannot create or change money.
   const own = (require("../affiliate/networks").BY_ID.get(String(network).toLowerCase()) || {}).fields || {};
-  const withOwn = (base) => {
-    const out = { ...base };
-    for (const k of Object.keys(own)) out[k] = [...new Set([...own[k], ...(out[k] || [])])];
-    return out;
-  };
-  return withOwn(baseFieldNames());
+  const base = baseFieldNames();
+  const out = { ...base };
+  for (const k of Object.keys(own)) {
+    if (k in FIXED) continue;
+    out[k] = [...new Set([...own[k], ...(out[k] || [])])];
+  }
+  for (const k of Object.keys(FIXED)) out[k] = [base[k] === FIELDS[k] ? FIXED[k] : base[k][0]];
+  return out;
 }
 
 function baseFieldNames() {
@@ -177,6 +199,14 @@ function statusWords(network = "") {
 }
 function readStatus(word, network = "") {
   const w = String(word || "").toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  // THE NETWORK'S OWN MEANING OF A WORD COMES FIRST (review, 2026-12-08):
+  // Admitad's "approved" is its last word on a purchase (it never says
+  // "paid"), so there it is confirmed, though "approved" elsewhere is not.
+  const own = (require("../affiliate/networks").BY_ID.get(String(network).toLowerCase()) || {}).statusWords || {};
+  for (const status of ["rejected", "pending", "confirmed"]) {
+    const list = (Array.isArray(own[status]) ? own[status] : []).map((x) => String(x).toLowerCase().replace(/[_-]+/g, " "));
+    if (w && list.includes(w)) return { status, known: true };
+  }
   const words = statusWords(network);
   for (const k of Object.keys(words)) words[k] = words[k].map((x) => x.replace(/[_-]+/g, " "));
   // Rejected is looked up first: when in doubt, nobody is paid.
@@ -208,6 +238,8 @@ function readReport(network, src) {
     status: readStatus(pick(src, f.status), network).status,
     statusWord: readStatus(pick(src, f.status), network).known ? "" : pick(src, f.status).slice(0, 40),
     occurredAt: whenOf(pick(src, f.when)),
+    // "" when the report names none (then the amounts are rupees).
+    currency: pick(src, f.currency || FIELDS.currency).toUpperCase().slice(0, 8),
   };
 }
 
@@ -284,6 +316,18 @@ async function recordConversion(r, { notifyUser = true } = {}) {
   // (400, so the network does not retry it for ever), never stored.
   if ((commission != null && commission > MAX_PAISE) || (sale != null && sale > MAX_PAISE)) {
     throw new ReportError("amount out of range");
+  }
+  // RUPEES ONLY (review, 2026-12-08). Every amount here is read as rupees;
+  // a purchase reported in dollars or euros would be credited at a rupee
+  // for each. It is refused and a person is told, so the programme can be
+  // set to pay in INR or the purchase entered by hand at the right amount.
+  const currency = String(r.currency || "").toUpperCase();
+  if (currency && currency !== "INR") {
+    require("../feedback/store").alert(`A purchase was reported in ${currency}, not INR, and was not recorded`, {
+      details: `${network} transaction ${networkTxnId}. Set the programme to pay in INR, or enter the purchase by hand under Cashback.`,
+      windowMs: 6 * 3600_000,
+    }).catch(() => {});
+    throw new ReportError("only INR amounts are accepted");
   }
 
   // Who and where: the click the sub-id names. A report can also name the

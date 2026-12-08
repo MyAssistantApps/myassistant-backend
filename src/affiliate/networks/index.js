@@ -5,7 +5,10 @@
  *
  * Each adapter: { id, name, keys, configured(), covers(merchant),
  * wrap(merchant, page, clickId) → tracking url, fields (its postback
- * names), statusWords, pull?({since}) → raw rows for the reconcile }.
+ * names), statusWords, pull?({since}) → rows for the reconcile, under the
+ * postback's own names }. The purchase's id and our commission are NOT in
+ * `fields`: every network reports them as transaction_id and commission
+ * (cashback/service.js FIXED), so one purchase is always one row.
  * Configured purely by the server's env; with nothing set, every link
  * opens untracked exactly as before.
  *

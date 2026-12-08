@@ -9,7 +9,13 @@
  * Postback (Tools → Postback), our names on the left:
  *   subid=[[[subid]]]&transaction_id=[[[action_id]]]&commission=[[[payment_sum]]]
  *   &sale_amount=[[[order_sum]]]&status=[[[status]]]&store=[[[offer_name]]]
- * Statuses: pending, approved, declined (approved_but_stalled → pending).
+ *   &currency=[[[currency]]]
+ * The statistics API's rows are handed back under the same names
+ * (normalize), so a purchase is one row whichever way it arrives.
+ * Statuses: pending, approved, declined. "approved" is Admitad's last word
+ * on a purchase (it never says "paid"), so it CONFIRMS the cashback;
+ * approved_but_stalled stays pending. Amounts must be in INR: any other
+ * currency is refused and the admin inbox is told (cashback/service.js).
  */
 const { jsonEnv, env, fill } = require("./common");
 
@@ -24,15 +30,22 @@ module.exports = {
   wrap: (m, dest, clickId) => fill(links()[m.id], { dest, clickId, urlParam: "ulp", clickParam: "subid" }),
   fields: {
     click: ["subid", "subid1"],
-    txn: ["action_id", "transaction_id"],
-    commission: ["payment_sum", "payment", "commission"],
-    sale: ["order_sum", "cart", "sale_amount"],
-    merchant: ["offer_name", "advcampaign_name", "store"],
-    when: ["action_date", "time", "date"],
+    sale: ["sale_amount", "order_sum"],
+    merchant: ["store", "offer_name"],
+    when: ["date", "action_date", "time"],
   },
-  // An approved Admitad action can still be reversed until it is paid, so
-  // it stays pending like Cuelinks' "validated" (service.js).
-  statusWords: { pending: ["approved_but_stalled", "approved but stalled"] },
+  statusWords: { confirmed: ["approved"], pending: ["approved_but_stalled", "approved but stalled"] },
+  /** A statistics/actions row under the postback's names. */
+  normalize: (row) => ({
+    transaction_id: row.action_id,
+    commission: row.payment,
+    sale_amount: row.cart,
+    status: row.status,
+    subid: row.subid,
+    store: row.advcampaign_name,
+    date: row.action_date,
+    currency: row.currency,
+  }),
   async pull({ since, fetchFn = fetch }) {
     const id = env("ADMITAD_CLIENT_ID");
     const secret = env("ADMITAD_CLIENT_SECRET");
@@ -56,7 +69,7 @@ module.exports = {
       const r = await fetchFn(u, { headers: { Authorization: `Bearer ${token}` } });
       if (!r.ok) throw new Error(`admitad actions ${r.status}`);
       const list = (await r.json()).results || [];
-      rows.push(...list);
+      rows.push(...list.map(module.exports.normalize));
       if (list.length < 500) break;
     }
     return rows;
