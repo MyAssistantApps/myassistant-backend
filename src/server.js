@@ -179,7 +179,11 @@ try { require("./infra/metrics").install(); } catch (e) { console.warn("metrics:
 // READINESS: /health stays a pure liveness check (the process answers);
 // /health/ready also proves the database answers within 2 s, so a deploy
 // gate or load balancer can tell "up" from "up but cannot serve".
+// DRAINING (readiness review, 2026-12-08): once a restart has begun the
+// process still answers, but must not be sent new work: not ready.
+let draining = false;
 app.get("/health/ready", async (_req, res) => {
+  if (draining) return res.status(503).json({ ok: false, draining: true, ts: Date.now() });
   try {
     await Promise.race([
       require("./db").one("SELECT 1 AS ok"),
@@ -754,6 +758,7 @@ require("./db")
       process.on(sig, async () => {
         if (shuttingDown) return;
         shuttingDown = true;
+        draining = true;
         // Stop taking background work first: no new job claimed, no sweep
         // started, while the rest winds down.
         try { require("./infra/jobs").stop(); } catch (_) {}
