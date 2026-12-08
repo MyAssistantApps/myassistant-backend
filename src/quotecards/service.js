@@ -260,7 +260,9 @@ async function makeImage(day, style) {
 function generate(date) {
   if (!on()) return Promise.resolve();
   if (running.has(date)) return running.get(date);
-  const job = (async () => {
+  // The day's cards are made once for everyone: the server's own work
+  // (ops/spend.js background), whoever's request happened to start it.
+  const job = require("../ops/spend").background(async () => {
     const day = await ensureDay(date);
     const todo = STYLES.filter((s) => {
       if (fs.existsSync(imageFile(date, s.id))) return false;
@@ -281,7 +283,7 @@ function generate(date) {
       }
     };
     await Promise.all([worker(), worker()]);
-  })()
+  })
     .catch((e) => console.warn("quote cards: generate failed —", String(e.message).slice(0, 160)))
     .finally(() => running.delete(date));
   running.set(date, job);

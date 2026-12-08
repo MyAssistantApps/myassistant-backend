@@ -123,7 +123,10 @@ function want(item, topic = "", g = "u") {
   if (Date.now() - (failedAt.get(key) || 0) < RETRY_MS) return false;
   queued.add(key);
   queue.push({ key, item, topic, g });
-  setImmediate(drain);
+  // The card's photo is made once for everyone, whoever's request first
+  // wanted it: the server's own work (ops/spend.js background), so it is
+  // never refused because THAT person is on the Free plan.
+  setImmediate(() => require("../ops/spend").background(drain));
   return true;
 }
 

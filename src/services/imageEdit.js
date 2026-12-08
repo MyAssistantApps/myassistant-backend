@@ -301,6 +301,8 @@ async function editImage({
   hiQuality = true, minLongEdge = 0, quality = "", inputFidelity = "",
 }) {
   if (!instruction || !images?.length) throw new Error("instruction and at least one image are required");
+  // Paid plans only, for the person whose request this is (imageGate.js).
+  await require("./imageGate").check();
   const started = Date.now();
   const notes = [];
 

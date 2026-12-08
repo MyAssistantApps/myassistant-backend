@@ -513,6 +513,12 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
 
   console.log("\nwallet — paid-only features and the free pool");
   await require("../src/ops/spend").migrate(db.run);
+  /** Runs fn as inside user [uid]'s own HTTP request (what spend.currentUser() reads). */
+  const asUser = (uid, fn) => new Promise((resolve, reject) => {
+    require("../src/ops/spend").bind()({ user: { sub: String(uid) } }, {}, () => {
+      Promise.resolve().then(fn).then(resolve, reject);
+    });
+  });
 
   await test("pictures and AI phone calls are for paying accounts only (enforce); gifts do not count as paying", async () => {
     await db.run("DELETE FROM billing_settings"); await store.settings(true);
@@ -539,6 +545,51 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     const tools = require("fs").readFileSync(require("path").join(__dirname, "../src/tools/builtins.js"), "utf8");
     assert.match(tools, /allowed\(ctx\.userId, "image"\)/);
     env({ CREDITS: "observe" });
+  });
+
+  // Review, 2026-12-08: only the voice tool checked; the studio, posters
+  // and photo edits made pictures for Free accounts all the same.
+  await test("pictures are refused at the image call itself, whichever feature asks: generation, the studio's edit, a photo edit", async () => {
+    await db.run("DELETE FROM billing_settings"); await store.settings(true);
+    await store.setSetting("growth", { welcome: 0, streakStep: 0 });
+    const spend = require("../src/ops/spend");
+    const gate = require("../src/services/imageGate");
+    const free = await mk("img-free");
+    const paid = await mk("img-paid");
+    await store.setPlan(paid, "plus", 2000, { what: "t", freeDaily: 20 });
+    const jpeg = Buffer.from("ffd8ffe000104a46494600010100000100010000ffd9", "hex");
+    const doors = {
+      "generateImage": () => require("../src/services/imagegen").generateImage("a red kite over a green field"),
+      "editImage (the studio, try-on, posters)": () => require("../src/services/imageEdit").editImage({ instruction: "make the sky blue", images: [{ buffer: jpeg, mime: "image/jpeg" }] }),
+      "editPhoto (edit my photo)": () => require("../src/services/photoEdit").editPhoto({ buffer: jpeg, mime: "image/jpeg", instruction: "remove the background" }),
+    };
+    env({ CREDITS: "enforce" });
+    for (const [name, open] of Object.entries(doors)) {
+      const e = await spend.as(free, () => { /* a request of theirs */ }) || null;
+      assert.strictEqual(e, null);
+      // As the Free person's own request (the request context carries who it is).
+      const refused = await asUser(free, open).then(() => null, (x) => x);
+      assert.ok(refused, `${name}: a Free account made a picture`);
+      assert.match(refused.message, /paid plans/, `${name}: ${refused.message}`);
+      // A paying account gets past the gate (and then fails for want of a
+      // provider or a real photo here, which is not the gate's doing).
+      const other = await asUser(paid, open).then(() => null, (x) => x);
+      assert.ok(!other || !/paid plans/.test(other.message), `${name}: a paying account was refused`);
+    }
+    // The error the app and the routes understand.
+    const err = await asUser(free, () => gate.check()).then(() => null, (x) => x);
+    assert.deepStrictEqual([err.name, err.status, err.http, err.code], ["PlanRequired", 402, 402, "plan"]);
+    // The server's own pictures (quote cards, offer photos) are nobody's request.
+    await gate.check();
+    await asUser(free, () => spend.background(() => gate.check()));
+    // Observe never refuses.
+    env({ CREDITS: "observe" });
+    await asUser(free, () => gate.check());
+    // And the server's own picture jobs are marked as such.
+    const read = (f) => require("fs").readFileSync(require("path").join(__dirname, "..", f), "utf8");
+    for (const f of ["src/offers/images.js", "src/quotecards/service.js"]) {
+      assert.match(read(f), /spend"\)\.background\(/, `${f} makes its pictures as the server's own work`);
+    }
   });
 
   await test("the free pool: max(floor, 30% of 30 days' net revenue / 30); net = gross / 1.18 minus the gateway fee", async () => {

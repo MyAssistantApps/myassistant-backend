@@ -541,6 +541,8 @@ function withSubjectHints(prompt) {
 async function generateImage(prompt, opts = {}) {
   const raw = String(prompt || "").trim();
   if (!raw) throw new Error("empty prompt");
+  // Paid plans only, for the person whose request this is (imageGate.js).
+  await require("./imageGate").check();
   const shape = shapeOf(opts.aspect);
   const purpose = opts.purpose || (wantsText(raw) ? "text" : "photo");
   const time = budget(); // the enhancer's seconds count too

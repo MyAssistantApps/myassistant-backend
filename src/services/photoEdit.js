@@ -118,6 +118,13 @@ async function editPhoto({ buffer, mime, instruction }) {
   const imageEdit = require("./imageEdit");
   const text = String(instruction || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (!text) throw new PhotoEditError("failed", "Tell me what to change in the photo.");
+  // Paid plans only, for the person whose request this is (imageGate.js).
+  // In the tool's own error shape, so the assistant says the wallet's words.
+  try {
+    await require("./imageGate").check();
+  } catch (e) {
+    throw new PhotoEditError("plan", e.message);
+  }
   if (wantsIdentityChange(text)) {
     throw new PhotoEditError("identity",
       "I don't change anyone's face or body in a photo. I can remove or change the " +
