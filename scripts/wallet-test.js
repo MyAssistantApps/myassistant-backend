@@ -757,6 +757,31 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     });
   });
 
+  await test("observe mode is remembered from its first day, and after seven days the admin inbox is reminded to switch to enforce", async () => {
+    const alerts = require("../src/ops/alerts");
+    await db.run("DELETE FROM billing_settings WHERE key = 'observe_since'"); await store.settings(true);
+    await db.run("DELETE FROM developer_feedback WHERE summary LIKE 'The wallet has been in observe mode%'");
+    const day0 = Date.parse("2026-12-09T06:00:00Z");
+    const inbox = () => db.query("SELECT summary, details FROM developer_feedback WHERE summary LIKE 'The wallet has been in observe mode%'");
+    env({ CREDITS: "off" });
+    assert.strictEqual(await alerts.checkWalletObserve({ now: day0 }), null, "not observing: nothing to remember");
+    env({ CREDITS: "observe" });
+    assert.deepStrictEqual(await alerts.checkWalletObserve({ now: day0 }), { since: day0, due: false });
+    assert.deepStrictEqual(await alerts.checkWalletObserve({ now: day0 + 6.9 * 86_400_000 }), { since: day0, due: false });
+    assert.strictEqual((await inbox()).length, 0, "nothing before the seventh day");
+    assert.deepStrictEqual(await alerts.checkWalletObserve({ now: day0 + 7 * 86_400_000 }), { since: day0, due: true });
+    const said = await inbox();
+    assert.strictEqual(said.length, 1);
+    assert.match(said[0].summary, /in observe mode for 7 days: review it and switch to enforce/);
+    assert.match(said[0].details, /In observe since 2026-12-09\..*CREDITS=enforce/);
+    // Switched to enforce: the date is forgotten, so a later observe starts its own week.
+    env({ CREDITS: "enforce" });
+    assert.strictEqual(await alerts.checkWalletObserve({ now: day0 + 8 * 86_400_000 }), null);
+    env({ CREDITS: "observe" });
+    assert.deepStrictEqual(await alerts.checkWalletObserve({ now: day0 + 9 * 86_400_000 }), { since: day0 + 9 * 86_400_000, due: false });
+    await db.run("DELETE FROM billing_settings WHERE key = 'observe_since'"); await store.settings(true);
+  });
+
   await test("admin economics: credits counted beside the real AI cost per day, and the free pool", async () => {
     const u = await mk("econ");
     await store.addPack(u, 1000, { what: "t" });
