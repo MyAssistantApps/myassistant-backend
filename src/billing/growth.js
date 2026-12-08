@@ -23,9 +23,11 @@ const { query, one, run } = require("../db");
 const store = require("./store");
 
 const DEFAULTS = {
-  welcome: 500, // credits, once
-  referrer: 500, // to the person whose code was used
-  friend: 500, // to the new person who used it
+  // 200 each (owner, 2026-12-08, was 500): gifts only after a verified
+  // phone, so the company's worst case stays fixed.
+  welcome: 200, // credits, once
+  referrer: 200, // to the person whose code was used
+  friend: 200, // to the new person who used it
   maxReferrals: 20,
   redeemDays: 30, // how long after signing up a code can be entered
   trialDays: 14,
@@ -63,6 +65,13 @@ function migrate() {
         at          BIGINT  NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+      -- ONE TRIAL PER PHONE NUMBER (owner, 2026-12-08), not per account:
+      -- a keyed hash of the number, so no number is stored here and the row
+      -- outlives a deleted account (which is the point).
+      CREATE TABLE IF NOT EXISTS wallet_trial_phones (
+        phone_hash TEXT PRIMARY KEY,
+        at         BIGINT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS wallet_streaks (
         user_id  INTEGER PRIMARY KEY,
         last_day TEXT    NOT NULL,
@@ -101,7 +110,13 @@ async function codeFor(userId) {
 }
 
 const userRow = (userId) =>
-  one("SELECT id, created_at, phone_verified_at, persona FROM users WHERE id = $1", [Number(userId)]);
+  one("SELECT id, created_at, phone_verified_at, phone_number, persona FROM users WHERE id = $1", [Number(userId)]);
+
+/** A keyed hash of a verified number: the trial's "used" mark. */
+function phoneHash(phone) {
+  const key = process.env.JWT_SECRET || "trial-phone";
+  return crypto.createHmac("sha256", key).update(`trial|${String(phone || "").replace(/[^0-9+]/g, "")}`).digest("hex");
+}
 
 /** The welcome credits, once, for an account with a verified number. */
 async function welcome(userId) {
@@ -158,8 +173,13 @@ async function redeem(userId, code) {
 async function trialState(userId, c, u, wallet) {
   if (!c.trialDays || !u || !TRIAL_PERSONAS.has(String(u.persona || ""))) return { available: false };
   if (!wallet || wallet.plan !== "free") return { available: false };
-  await store.migrate();
-  const used = await one("SELECT 1 FROM wallet_ledger WHERE ref = $1", [`trial-${Number(userId)}`]);
+  // Only after a verified phone, and once per number (owner, 2026-12-08).
+  if (!u.phone_verified_at || !u.phone_number) {
+    return { available: false, needsNumber: true, days: c.trialDays, credits: c.trialCredits, plan: "professional" };
+  }
+  await migrate();
+  const used = await one("SELECT 1 FROM wallet_ledger WHERE ref = $1", [`trial-${Number(userId)}`])
+    || await one("SELECT 1 FROM wallet_trial_phones WHERE phone_hash = $1", [phoneHash(u.phone_number)]);
   return { available: !used, days: c.trialDays, credits: c.trialCredits, plan: "professional" };
 }
 
@@ -169,7 +189,14 @@ async function startTrial(userId) {
   const u = await userRow(userId);
   const w = await store.get(userId);
   const t = await trialState(userId, c, u, w);
+  if (t.needsNumber) throw new GrowthError("phone", "Verify your phone number to start the free trial.");
   if (!t.available) throw new GrowthError("trial", "The free trial is not available on this account.");
+  // The number's one trial is claimed first, so two accounts on the same
+  // number cannot both start one at the same moment.
+  const claimed = await one(
+    `INSERT INTO wallet_trial_phones (phone_hash, at) VALUES ($1,$2)
+     ON CONFLICT (phone_hash) DO NOTHING RETURNING phone_hash`, [phoneHash(u.phone_number), Date.now()]);
+  if (!claimed) throw new GrowthError("trial", "The free trial has already been used with this phone number.");
   const ok = await store.setPlan(userId, "professional", c.trialCredits, {
     days: c.trialDays, what: `Professional plan, ${c.trialDays}-day trial`, ref: `trial-${Number(userId)}` });
   if (!ok) throw new GrowthError("trial", "The free trial is not available on this account.");
