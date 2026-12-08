@@ -43,12 +43,20 @@ function get(port, p) {
       assert.strictEqual(r.status, 200);
       assert.match(r.type, /text\/html/);
       assert.match(r.body, /<title>[^<]+MyAssistant|<title>MyAssistant/);
-      for (const l of ["/legal/privacy", "/legal/terms", "/legal/delete-account", "/contact"]) {
+      for (const l of ["/legal/privacy", "/legal/terms", "/legal/affiliate-disclosure", "/legal/delete-account", "/contact"]) {
         assert.ok(r.body.includes(`href="${l}"`), `missing link ${l}`);
       }
       assert.ok(r.body.includes("As an Amazon Associate"), "affiliate disclosure missing");
     });
   }
+
+  // Cuelinks verifies the channel by reading this tag from the home page's
+  // head (publisher account 289243, 2026-12-08).
+  await test("the home page carries the Cuelinks verification tag in its head", async () => {
+    const r = await get(port, "/");
+    const head = r.body.slice(0, r.body.indexOf("</head>"));
+    assert.ok(head.includes('<meta name="cuelinks-verification" content="VERIFY-CL-WKOKSTBG">'), "the tag is missing from <head>");
+  });
 
   await test("unknown paths fall through to the API's JSON 404", async () => {
     for (const p of ["/nope", "/contacts", "/health-x"]) {
@@ -60,7 +68,7 @@ function get(port, p) {
 
   await test("every local link and asset on every page exists", async () => {
     const pages = fs.readdirSync(DIR).filter((f) => f.endsWith(".html"));
-    const known = new Set(PAGES.concat(["/legal/privacy", "/legal/terms", "/legal/delete-account"]));
+    const known = new Set(PAGES.concat(["/legal/privacy", "/legal/terms", "/legal/affiliate-disclosure", "/legal/delete-account"]));
     for (const f of pages) {
       const html = fs.readFileSync(path.join(DIR, f), "utf8");
       for (const [, url] of html.matchAll(/(?:href|src)="(\/[^"#?]*)/g)) {
