@@ -171,6 +171,21 @@ async function recordTurn(uid, body) {
     sessionState.recordReply(s.state, kept);
     s.lastReply = kept;
   }
+  // THE FAST VOICE TALKS TO OPENAI ON OUR KEY: this turn's share of it is
+  // metered here, from OpenAI's own token counts when the app sends them
+  // (ops/spend.js liveTurn), so the daily caps see what was really said
+  // instead of a flat charge for every session the app opens.
+  let spent = null;
+  if (engine === "live") {
+    spent = require("../ops/spend").liveTurn({
+      userId: uid,
+      model: require("../services/ai/openai").models.realtime(),
+      usage: body.usage,
+      heardChars: user.trim().length,
+      replyChars: String(body.reply == null ? "" : body.reply).length,
+      replies: 1 + tools.length,
+    });
+  }
   if (turnLogOn()) {
     const part = (k, v) => (v === null ? "" : ` ${k}=${v}ms`);
     console.log(`ai: turn ${mode} ${engine} build=${s.device.build || 0}` +
@@ -179,7 +194,9 @@ async function recordTurn(uid, body) {
       // How much of what THEY said reached us (2026-10-08): voice turns on
       // prod had never recorded a user line, and this shows where it is lost.
       ` heard=${user.trim().length}${spoken ? "" : " notOwner"}` +
-      (corrected ? " corrected=yes" : ""));
+      (corrected ? " corrected=yes" : "") +
+      // What it cost in USD; "~" when estimated from the words (an older app).
+      (spent && spent.usd > 0 ? ` cost=${spent.measured ? "" : "~"}${spent.usd.toFixed(4)}` : ""));
   }
 
   // Messages passed on in this turn have now been said: retire them.

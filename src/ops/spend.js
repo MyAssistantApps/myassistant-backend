@@ -14,11 +14,12 @@
  *  outright (a Bolna call knows its user). Background work with no user
  *  is recorded as unattributed.
  *
- *  WHAT IS NOT HERE: the phone's own voice (GPT-Live and the realtime
- *  voice talk to OpenAI directly; the server only opens the session). The
- *  sessions are counted; their cost shows in OpenAI's own bill, which the
- *  dashboard reads when OPENAI_ADMIN_KEY (an organisation admin key) is
- *  set — billed() below.
+ *  THE PHONE'S OWN VOICE talks to OpenAI directly; the server only opens
+ *  the session. Opening one is a small reservation (sessionReserve) and
+ *  each spoken turn is metered when the phone records it (liveTurn), from
+ *  OpenAI's own token counts when the app sends them. The exact bill is
+ *  OpenAI's, which the dashboard reads when OPENAI_ADMIN_KEY (an
+ *  organisation admin key) is set — billed() below.
  *
  *  Prices are estimates from OpenAI's list prices (USD per 1M tokens,
  *  October 2026); SPEND_PRICES (JSON, same shape) overrides any of them.
@@ -51,6 +52,8 @@ const TOKEN_PRICES = {
   "text-embedding-3-small": [0.02, 0.02, 0],
   "text-embedding-3-large": [0.13, 0.13, 0],
   "gpt-realtime": [4.00, 0.40, 16.00],
+  // The same model's AUDIO tokens (what a spoken turn is mostly made of).
+  "gpt-realtime-audio": [32.00, 0.40, 64.00],
 };
 // Flat rates for what is not billed by the token.
 const FLAT = {
@@ -176,6 +179,93 @@ function record({ userId, provider = "openai", feature = "other", model = "", to
 }
 
 /**
+ * WHAT OPENING A VOICE SESSION COUNTS FOR (REALTIME_SESSION_USD, default
+ * 0.02).
+ *
+ * It was 0.10, "a few minutes of audio", charged every time the app OPENED
+ * a session. The app opens one whenever it comes to the front and after
+ * every conversation, so that it answers at the first tap; most are never
+ * spoken to, and an unspoken session costs OpenAI nothing. At 0.10 the
+ * $3-a-day user cap was used up by the app being opened about 28 times:
+ * on 2026-12-05 and 2026-12-07 the client was refused ALL AI (voice, chat,
+ * transcription) from the evening until 00:00 UTC, having spent well under
+ * a dollar ("it works at first; after closing and reopening, it breaks").
+ * An unverified account ($0.50) got five opens.
+ *
+ * So opening is now a small reservation, and what is actually said is
+ * metered turn by turn (liveTurn below). The daily session COUNT caps
+ * (ops/budget.js) still bound a script that only opens sessions.
+ */
+function sessionReserve() {
+  const raw = process.env.REALTIME_SESSION_USD;
+  const n = Number(raw);
+  return raw !== undefined && String(raw).trim() !== "" && Number.isFinite(n) && n >= 0 ? n : 0.02;
+}
+
+const LIVE_TURN_MAX_USD = 0.5;
+const count = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), 2_000_000) : 0;
+};
+
+/**
+ * What one spoken turn on the fast voice cost, in USD.
+ *
+ * [usage] is OpenAI's own count, summed by the phone over the turn's
+ * replies (response.done → usage): textIn, audioIn, cachedTextIn,
+ * cachedAudioIn, textOut, audioOut. An older app sends none: the cost is
+ * then estimated from the words (about 15 characters a second; 10 audio
+ * tokens a second heard, 20 spoken) and the session's instruction and
+ * tools, re-read (cached) for every reply.
+ * The phone's numbers are not proof, so one turn never counts for more
+ * than LIVE_TURN_MAX_USD; the session count caps bound the rest.
+ */
+function liveTurnCost({ model = "gpt-realtime", usage, heardChars = 0, replyChars = 0, replies = 1 } = {}) {
+  const text = priceOf(model) || TOKEN_PRICES["gpt-realtime"];
+  const audio = priceOf("gpt-realtime-audio");
+  let t;
+  if (usage && typeof usage === "object" && Object.keys(usage).some((k) => count(usage[k]) > 0)) {
+    const cachedText = Math.min(count(usage.cachedTextIn), count(usage.textIn));
+    const cachedAudio = Math.min(count(usage.cachedAudioIn), count(usage.audioIn));
+    t = {
+      textIn: count(usage.textIn) - cachedText, cachedText,
+      audioIn: count(usage.audioIn) - cachedAudio, cachedAudio,
+      textOut: count(usage.textOut), audioOut: count(usage.audioOut), measured: true,
+    };
+  } else {
+    const n = Math.max(1, Math.min(8, Math.round(Number(replies) || 1)));
+    const context = Number(process.env.REALTIME_CONTEXT_TOKENS) > 0 ? Number(process.env.REALTIME_CONTEXT_TOKENS) : 6000;
+    const heardSec = Math.max(0, Number(heardChars) || 0) / 15;
+    const saidSec = Math.max(0, Number(replyChars) || 0) / 15;
+    t = {
+      textIn: 0, cachedText: context * n,
+      audioIn: Math.round(heardSec * 10), cachedAudio: 0,
+      textOut: Math.round((Number(replyChars) || 0) / 4), audioOut: Math.round(saidSec * 20), measured: false,
+    };
+  }
+  const usd = (t.textIn * text[0] + t.cachedText * text[1] + t.textOut * text[2] +
+    t.audioIn * audio[0] + t.cachedAudio * audio[1] + t.audioOut * audio[2]) / 1e6;
+  return {
+    usd: Math.min(LIVE_TURN_MAX_USD, Math.max(0, usd)),
+    measured: t.measured,
+    tokens: { input: t.textIn + t.cachedText + t.audioIn + t.cachedAudio, cached: t.cachedText + t.cachedAudio, output: t.textOut + t.audioOut },
+    seconds: Math.round((t.audioIn / 10 + t.audioOut / 20) * 10) / 10,
+  };
+}
+
+/** Meters one recorded turn of the fast voice (ai/turn.js). Never throws. */
+function liveTurn({ userId, model, usage, heardChars, replyChars, replies } = {}) {
+  try {
+    const c = liveTurnCost({ model, usage, heardChars, replyChars, replies });
+    if (!(c.usd > 0)) return c;
+    record({ userId, feature: "voice_turn", model: String(model || "gpt-realtime"), tokens: c.tokens, units: c.seconds, cost: c.usd });
+    return c;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * One OpenAI answer, metered: the path called, the body sent (for the
  * model and the input) and the JSON that came back (for the usage).
  */
@@ -203,11 +293,7 @@ function openai(path, body, data, { userId } = {}) {
       units = Array.isArray(data && data.data) ? data.data.length : 1;
     } else if (feature === "voice_session") {
       units = 1;
-      // Billed to OUR key while the phone talks to OpenAI directly; the
-      // minutes are not reported back, so a session is metered at an
-      // estimate (a few minutes of gpt-realtime audio) for the caps.
-      cost = Number(process.env.REALTIME_SESSION_USD) >= 0 && process.env.REALTIME_SESSION_USD !== undefined
-        ? Number(process.env.REALTIME_SESSION_USD) : 0.1;
+      cost = sessionReserve();
     }
     if (!usage && !units && feature !== "voice_session") return;
     record({ userId, feature, model, tokens, units, cost });
@@ -285,7 +371,7 @@ async function billed(days = 30, { fetchImpl = fetch } = {}) {
 }
 
 module.exports = {
-  bind, as, currentUser, record, openai, bolna, billed, migrate,
+  bind, as, currentUser, record, openai, bolna, billed, migrate, liveTurn,
   // for tests
-  tokenCost, tokensOf, featureOf, priceOf, isMigrated: () => migrated,
+  tokenCost, tokensOf, featureOf, priceOf, liveTurnCost, sessionReserve, isMigrated: () => migrated,
 };

@@ -687,7 +687,7 @@ function kpi(label, value, delta) {
 
 const FEATURE_LABEL = {
   chat: "Assistant replies", search: "Web search", transcribe: "Speech to text",
-  speech: "Spoken replies", image: "Images", embed: "Memory", voice_session: "Voice sessions",
+  speech: "Spoken replies", image: "Images", embed: "Memory", voice_session: "Voice sessions", voice_turn: "Voice turns",
   phone_call: "Phone calls (Bolna)", other: "Other",
 };
 const featureLabel = (f) => FEATURE_LABEL[f] || f;

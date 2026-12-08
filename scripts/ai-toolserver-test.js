@@ -714,6 +714,12 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
         assert.strictEqual(r.json.ok, true, r.text);
       });
       assert.doesNotMatch(logged[0], /notOwner/, "their words, not an app note");
+      // What the turn cost is metered (2026-12-08): estimated here, since
+      // this app sent no token counts.
+      assert.match(logged[0], / cost=~0\.\d{4}/, "the turn's cost is in the log");
+      assert.ok(await waitFor(async () => (await db.one(
+        `SELECT count(*)::int AS n FROM ai_spend WHERE user_id=$1 AND feature='voice_turn' AND cost_usd > 0`,
+        [A.id])).n >= 1), "the spoken turn is on the meter");
       assert.ok(await waitFor(async () => (await db.one(
         `SELECT count(*)::int AS n FROM conversation_turns WHERE user_id=$1 AND role='user' AND text=$2`,
         [A.id, said])).n === 1), "the user's line is in the conversation history");
@@ -738,6 +744,22 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       assert.strictEqual((await db.one(
         `SELECT count(*)::int AS n FROM conversation_turns WHERE user_id=$1 AND role='user' AND text LIKE '[SYSTEM] The call ended%'`,
         [A.id])).n, 0);
+    });
+
+    await atest("a newer app sends OpenAI's token counts with the turn: that is what it is metered at", async () => {
+      const own = (await context(A, { text: "", mode: "live", build: 264 })).json;
+      const t1 = await context(A, { text: "", mode: "live", build: 264, sessionId: own.sessionId, turnOnly: true });
+      const logged = await capture(/^ai: turn live/, async () => {
+        const r = await turn(A, { sessionId: own.sessionId, turnId: t1.json.turnId, user: "What time is it in Dubai?",
+          reply: "It is half past two in Dubai.", engine: "live", mode: "live", tools: [], latency: {},
+          usage: { textIn: 6100, cachedTextIn: 6000, audioIn: 40, textOut: 20, audioOut: 100 } });
+        assert.strictEqual(r.json.ok, true, r.text);
+      });
+      // (100×4 + 6000×0.4 + 20×16 + 40×32 + 100×64) / 1e6 = 0.0108
+      assert.match(logged[0], / cost=0\.0108/, logged[0]);
+      assert.ok(await waitFor(async () => (await db.one(
+        `SELECT count(*)::int AS n FROM ai_spend WHERE user_id=$1 AND feature='voice_turn' AND abs(cost_usd - 0.0108) < 1e-6`,
+        [A.id])).n === 1), "metered at the measured cost");
     });
 
     await atest("LAST RESULTS: what the tools returned in the last two turns reaches the next prompt", async () => {
