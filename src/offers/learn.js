@@ -115,13 +115,22 @@ function fromTurn(userId, text) {
   const hit = fromText(text);
   if (!hit) return Promise.resolve(null);
   return store.addInterest(userId, { ...hit, source: "auto" })
-    .then((i) => { picture(i); return i; })
+    .then(async (i) => { await picture(userId, i); return i; })
     .catch(() => null);
 }
 
-/** Its photo starts now, so the card has it by the time Home opens. */
-function picture(i) {
-  try { if (i && i.detail) require("./images").want(i.detail, i.topic); } catch (_) {}
+/**
+ * Its photo starts now, so the card has it by the time Home opens: the
+ * same picture the card will ask for (men's, women's or for anyone).
+ */
+async function picture(userId, i) {
+  try {
+    if (!i || !i.detail) return;
+    const gender = require("./gender");
+    const g = await gender.ofUser(userId);
+    const who = gender.forUser(i.detail, i.topic, g);
+    if (gender.fits(g, who.g)) require("./images").want(i.detail, i.topic, who.g);
+  } catch (_) { /* a picture is never worth an error */ }
 }
 
 /** Non-grocery items added to the shopping list. */
@@ -134,7 +143,7 @@ async function fromItems(userId, items) {
     if (!detail || store.sensitive(`${it.name} ${it.details || ""}`)) continue;
     try {
       const i = await store.addInterest(userId, { topic, detail, source: "auto" });
-      picture(i);
+      await picture(userId, i);
       out.push(i);
     } catch (_) { /* off, refused or a repeat: nothing to learn */ }
   }
