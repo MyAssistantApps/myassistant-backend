@@ -34,20 +34,33 @@ function norm(item) {
   return String(item || "").toLowerCase().replace(/[^a-z0-9.]+/g, " ").trim().slice(0, 80);
 }
 
-/** The file name for an item of a topic: a hash, so nothing readable. */
-function keyOf(item, topic = "") {
+/**
+ * The file name for an item of a topic: a hash, so nothing readable.
+ * Men's ("m") and women's ("f") pictures have keys of their own, so a
+ * men's card can never be given a women's picture, or the reverse; a
+ * picture for anyone ("u") keeps the original key.
+ */
+function keyOf(item, topic = "", g = "u") {
   const n = norm(item);
   if (!n) return "";
-  return crypto.createHash("sha1").update(`${topic}|${n}`).digest("hex").slice(0, 24);
+  const who = g === "m" || g === "f" ? `${g}|` : "";
+  return crypto.createHash("sha1").update(`${who}${topic}|${n}`).digest("hex").slice(0, 24);
 }
 
 function fileOf(key) {
   return path.join(DIR, `${key}.jpg`);
 }
 
+/** Said in every men's or women's picture's description. */
+const FOR_WHOM = {
+  m: " It is a men's product, styled and sized for men.",
+  f: " It is a women's product, styled and sized for women.",
+};
+
 /** What the picture should show, by kind: a product, a place or a gift. */
-function promptFor(item, topic) {
+function promptFor(item, topic, g = "u") {
   const what = norm(item);
+  const who = FOR_WHOM[g] || "";
   if (topic === "travel") {
     return `A beautiful, bright travel photograph of ${what}, a famous scenic view, golden hour, ` +
       "vivid natural colours, no people in focus, no text, no watermark.";
@@ -61,7 +74,7 @@ function promptFor(item, topic) {
   }
   return `A professional e-commerce studio product photograph of ${what}: one ${what}, centred, ` +
     "on a clean light grey seamless background with a soft shadow, sharp focus, true colours, " +
-    "no people, no hands, no text, no logo, no brand name, no watermark.";
+    "no people, no hands, no text, no logo, no brand name, no watermark." + who;
 }
 
 const failedAt = new Map();
@@ -76,8 +89,8 @@ function today() {
 }
 
 /** The picture's path for an item, or "" when there is none yet. */
-function pathFor(item, topic = "") {
-  const key = keyOf(item, topic);
+function pathFor(item, topic = "", g = "u") {
+  const key = keyOf(item, topic, g);
   if (!key) return "";
   try {
     if (fs.existsSync(fileOf(key))) return `${PATH_PREFIX}${key}.jpg`;
@@ -101,13 +114,13 @@ function canMake() {
 }
 
 /** Asks for a picture to be made, in the background, if there is none. */
-function want(item, topic = "") {
+function want(item, topic = "", g = "u") {
   if (!canMake()) return false;
-  const key = keyOf(item, topic);
-  if (!key || queued.has(key) || pathFor(item, topic)) return false;
+  const key = keyOf(item, topic, g);
+  if (!key || queued.has(key) || pathFor(item, topic, g)) return false;
   if (Date.now() - (failedAt.get(key) || 0) < RETRY_MS) return false;
   queued.add(key);
-  queue.push({ key, item, topic });
+  queue.push({ key, item, topic, g });
   setImmediate(drain);
   return true;
 }
@@ -144,7 +157,7 @@ async function drain() {
       if (madeToday >= perDay()) { queue.length = 0; queued.clear(); break; }
       const job = queue.shift();
       try {
-        const out = await generate(promptFor(job.item, job.topic));
+        const out = await generate(promptFor(job.item, job.topic, job.g));
         if (!out || !out.buffer || !out.buffer.length) throw new Error("no picture");
         fs.mkdirSync(DIR, { recursive: true });
         const tmp = `${fileOf(job.key)}.tmp`;

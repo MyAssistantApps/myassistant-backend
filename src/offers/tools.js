@@ -18,7 +18,10 @@ function registerOfferTools(registry) {
     inputSchema: { type: "object", properties: {} },
     async execute(_args, ctx) {
       if (!ctx.userId) return { ok: false, error: "not signed in" };
-      const { personal, offers } = await engine.forUser(ctx.userId, { limit: 5, general: true });
+      const all = await engine.forUser(ctx.userId, { limit: 6, general: true });
+      // Products only: a card that asks for the profile's gender is for the screen.
+      const personal = all.personal;
+      const offers = all.offers.filter((o) => !o.action).slice(0, 5);
       if (!offers.length) {
         return { ok: true, data: [], speak: "There are no partner offers right now." };
       }
