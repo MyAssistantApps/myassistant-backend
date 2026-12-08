@@ -20,24 +20,54 @@
  * women's picture.
  */
 
-/** Words that make an item women's. */
+/*
+ * WHOLE WORDS, AND ONLY WORDS THAT SETTLE IT (review, 2026-12-08).
+ *
+ * The first lists took any word that leaned one way. "kurta" was on the
+ * men's list, so a woman who said she wanted a kurta never saw one; "lady"
+ * was on the women's, so "lady finger" (okra) became a women's item and a
+ * man never saw his own shopping list's suggestion. Two rules now:
+ *
+ *  1. WHO IT IS FOR, WHEN THE WORDS SAY SO: "men's kurta", "kurta for
+ *     women", "gents' watch", "for her". That settles it. Words that only
+ *     look like it do not count: "lady finger" and "ladies' finger" are a
+ *     vegetable; "male to female adapter" names a plug.
+ *  2. OTHERWISE, ONLY THINGS MADE FOR ONE AND NOT THE OTHER: a saree, a
+ *     kurti, heels, lipstick; a sherwani, a beard trimmer, aftershave.
+ *     Anything both wear or use (a kurta, a tie, a trimmer, a clutch, a
+ *     dress shirt) is for anyone, and the profile decides the search words
+ *     (forUser: "kurta for women").
+ */
+
+/** Phrases that carry a gendered word and are not about who it is for. */
+const NOT_ABOUT_PEOPLE = new RegExp([
+  "\\blad(?:y|ies)['’]?s?[ -]?fingers?\\b", "\\bladyfingers?\\b", "\\blady ?bugs?\\b", "\\blady ?birds?\\b",
+  "\\b(?:male|female)[ -]to[ -](?:male|female)\\b", "\\b(?:male|female) (?:connector|adapter|adaptor|plug|socket|pin|header|thread|jack|coupler)s?\\b",
+  "\\bman ?made\\b", "\\bboys? ?and ?girls?\\b", "\\bhis ?(?:and|&|n) ?hers?\\b",
+].join("|"), "gi");
+
+/** The words say it is for women. */
+const FOR_WOMEN = /\b(?:wom[ae]n(?:['’]?s)?|womens|ladies(?:['’])?|lady['’]s|girls?(?:['’]s?)?|female|for her|for (?:my )?(?:wife|mother|mom|mum|sister|daughter|girlfriend))\b/i;
+/** The words say it is for men. */
+const FOR_MEN = /\b(?:m[ae]n(?:['’]?s)?|mens|gents?(?:['’]s?)?|gentlem[ae]n(?:['’]?s)?|boys?(?:['’]s?)?|male|for him|for (?:my )?(?:husband|father|dad|brother|son|boyfriend))\b/i;
+
+/** Things made for women (nothing a man also buys for himself). */
 const FEMALE = new RegExp(
   "\\b(" + [
-    "women'?s?", "woman'?s?", "ladies", "lady", "girls?", "female", "her", "womens",
-    "dress(?:es)?", "gowns?", "sarees?", "saris?", "kurtis?", "lehengas?", "salwars?", "dupattas?",
-    "anarkalis?", "blouses?", "skirts?", "leggings", "nighties?", "maternity", "lingerie", "bras?",
-    "heels?", "stilettos?", "wedges", "ballerinas?", "handbags?", "purses?", "clutch(?:es)?",
-    "tote bags?", "makeup", "make up", "lipsticks?", "mascara", "eyeliner", "kajal", "eyeshadows?",
-    "blush", "nail polish", "earrings?", "jhumkas?", "bangles?", "anklets?", "mangalsutras?",
-    "necklaces?", "hair straighteners?", "epilators?",
+    "sarees?", "saris?", "kurtis?", "lehengas?", "salwars?", "dupattas?", "anarkalis?", "blouses?", "skirts?",
+    "gowns?", "nighties?", "maternity", "lingerie", "bras?", "leggings",
+    // A dress, not a dress shirt or dress shoes.
+    "dress(?:es)?(?! (?:shirts?|shoes?|pants?|trousers?|socks?|watch(?:es)?|materials?|codes?))",
+    "heels?", "stilettos?", "wedge (?:heels?|sandals?)", "ballerinas?", "handbags?", "purses?", "clutch (?:bags?|purses?)",
+    "makeup", "make up", "lipsticks?", "mascara", "eyeliner", "kajal", "eyeshadows?", "nail polish",
+    "earrings?", "jhumkas?", "bangles?", "anklets?", "mangalsutras?", "necklaces?", "hair straighteners?", "epilators?",
   ].join("|") + ")\\b", "i");
 
-/** Words that make an item men's. */
+/** Things made for men. */
 const MALE = new RegExp(
   "\\b(" + [
-    "men'?s?", "man'?s?", "mens", "gents?", "boys?", "male", "his",
-    "beard", "trimmers?", "shav(?:er|ers|ing)", "aftershave", "kurtas?", "sherwanis?", "dhotis?",
-    "lungis?", "neckties?", "ties", "cufflinks?", "boxers?", "briefs", "blazers? for men",
+    "beards?", "beard trimmers?", "aftershave", "shaving (?:cream|foam|gel|kits?|brush(?:es)?)",
+    "sherwanis?", "dhotis?", "lungis?", "neckties?", "cufflinks?", "boxers?", "boxer shorts",
   ].join("|") + ")\\b", "i");
 
 /** Profile gender → "m" | "f" | "u". */
@@ -55,12 +85,15 @@ async function ofUser(uid) {
   }
 }
 
-/** Who words like "heels" or "beard trimmer" are for: "m", "f" or "u". */
+/** Who words like "heels" or "men's kurta" are for: "m", "f" or "u". */
 function ofText(text) {
-  const t = String(text || "");
-  // An explicit "for women" / "for men" settles it first.
-  if (/\bwom[ae]n'?s?\b|\bladies\b|\bgirls?\b/i.test(t)) return "f";
-  if (/\bm[ae]n'?s?\b|\bgents?\b|\bboys?\b/i.test(t)) return "m";
+  const t = String(text || "").replace(NOT_ABOUT_PEOPLE, " ");
+  // Said outright ("for women", "men's"): that settles it; both, or
+  // neither, settles nothing.
+  const forWomen = FOR_WOMEN.test(t);
+  const forMen = FOR_MEN.test(t);
+  if (forWomen !== forMen) return forWomen ? "f" : "m";
+  if (forWomen && forMen) return "u";
   const f = FEMALE.test(t);
   const m = MALE.test(t);
   if (f && !m) return "f";
