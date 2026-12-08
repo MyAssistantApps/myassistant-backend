@@ -69,29 +69,66 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     assert.strictEqual(networks.configured().length, 0);
   });
 
-  await test("each network: our click id as its own sub-id, and the page asked for", () => {
+  // Review, 2026-12-08: a network link carries its destination in the open,
+  // so a search page handed to it told the network what the person wanted.
+  await test("each network: our click id as its own sub-id, and ONLY the store's own address, never the page asked for", () => {
     env(ALL);
+    const home = (id) => M(id).url;
     const cases = [
       ["myntra", "cuelinks", (u) => u.hostname === "linksredirect.com" && u.searchParams.get("cid") === "777"
-        && u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === page("myntra")],
+        && u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === home("myntra")],
       ["ajio", "admitad", (u) => u.pathname === "/g/abc123/" && u.searchParams.get("subid") === "CLK"
-        && u.searchParams.get("ulp") === page("ajio")],
+        && u.searchParams.get("ulp") === home("ajio")],
       ["agoda", "vcommission", (u) => u.searchParams.get("offer_id") === "901" && u.searchParams.get("aff_id") === "55"
-        && u.searchParams.get("aff_sub") === "CLK" && u.searchParams.get("url") === page("agoda")],
+        && u.searchParams.get("aff_sub") === "CLK" && u.searchParams.get("url") === home("agoda")],
       ["purplle", "involveasia", (u) => u.hostname === "invol.co" && u.searchParams.get("offer_id") === "902"
-        && u.searchParams.get("aff_sub") === "CLK"],
-      ["croma", "inrdeals", (u) => u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === page("croma")],
-      ["tatacliq", "impact", (u) => u.searchParams.get("subId1") === "CLK" && u.searchParams.get("u") === page("tatacliq")],
+        && u.searchParams.get("aff_sub") === "CLK" && u.searchParams.get("url") === home("purplle")],
+      ["croma", "inrdeals", (u) => u.searchParams.get("subid") === "CLK" && u.searchParams.get("url") === home("croma")],
+      ["tatacliq", "impact", (u) => u.searchParams.get("subId1") === "CLK" && u.searchParams.get("u") === home("tatacliq")],
       ["booking", "awin", (u) => u.searchParams.get("awinmid") === "6776" && u.searchParams.get("awinaffid") === "4242"
-        && u.searchParams.get("clickref") === "CLK" && u.searchParams.get("ued") === page("booking")],
+        && u.searchParams.get("clickref") === "CLK" && u.searchParams.get("ued") === home("booking")],
     ];
     for (const [id, net, ok] of cases) {
       const t = merchants.trackedUrl(M(id), page(id), { clickId: "CLK" });
       assert.strictEqual(t.network, net, id);
       assert.strictEqual(t.tracked, true, id);
       assert.ok(ok(new URL(t.url)), `${id}: ${t.url}`);
+      assert.ok(!/shoes|some%2Fitem|some\/item/i.test(t.url), `${id}: the page asked for is on the network's link: ${t.url}`);
+      assert.strictEqual(t.landing, "home", `${id}: the caller is told the store opens on its front page`);
+      // The store itself, with no page asked for: the same link, and nothing to tell.
+      const plain = merchants.trackedUrl(M(id), null, { clickId: "CLK" });
+      assert.strictEqual(plain.url, t.url, id);
+      assert.strictEqual(plain.landing, "", id);
     }
+    // A real search, as For You and the voice tools build it.
+    const search = merchants.searchUrl(M("myntra"), "diabetes socks for my father");
+    const t = merchants.trackedUrl(M("myntra"), search, { clickId: "CLK" });
+    assert.ok(!/diabetes|father|socks/i.test(decodeURIComponent(t.url)), t.url);
     assert.strictEqual(networks.configured().length, 7);
+  });
+
+  await test("medicines and insurance asked for by page open the store directly, untracked; opened plainly they are tracked", () => {
+    env(ALL);
+    for (const id of ["tata1mg", "pharmeasy", "apollo247", "netmeds", "policybazaar", "acko"]) {
+      assert.strictEqual(merchants.isPrivate(M(id)), true, id);
+      const asked = `${M(id).url.replace(/\/$/, "")}/search/all?name=${encodeURIComponent("metformin 500")}`;
+      const t = merchants.trackedUrl(M(id), asked, { clickId: "CLK" });
+      assert.deepStrictEqual([t.tracked, t.network, t.url], [false, "", asked], `${id}: straight to the store, no network`);
+      const plain = merchants.trackedUrl(M(id), null, { clickId: "CLK" });
+      assert.strictEqual(plain.tracked, true, `${id}: the store itself is tracked like any other`);
+      assert.ok(!/metformin/i.test(plain.url));
+    }
+    assert.strictEqual(merchants.isPrivate(M("myntra")), false);
+    // The sandbox behaves as a network does.
+    env({ CASHBACK_SANDBOX: "on" });
+    const med = merchants.trackedUrl(M("tata1mg"), "https://www.1mg.com/search/all?name=metformin", { clickId: "CLK" });
+    assert.deepStrictEqual([med.tracked, med.url], [false, "https://www.1mg.com/search/all?name=metformin"]);
+    const shop = merchants.trackedUrl(M("myntra"), "https://www.myntra.com/kurti?rawQuery=kurti", { clickId: "CLK" });
+    assert.deepStrictEqual([shop.tracked, shop.network, shop.url, shop.landing], [true, "sandbox", "https://www.myntra.com/", "home"]);
+    // Nothing set up: the page asked for, as it always was.
+    env({});
+    const none = merchants.trackedUrl(M("myntra"), "https://www.myntra.com/kurti?rawQuery=kurti", { clickId: "CLK" });
+    assert.deepStrictEqual([none.tracked, none.url], [false, "https://www.myntra.com/kurti?rawQuery=kurti"]);
   });
 
   await test("a page on another site is never wrapped: the partner's home page is used instead", () => {

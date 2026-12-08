@@ -99,8 +99,33 @@ function deepLink(m, target) {
  * parameter is "subid" unless CUELINKS_SUBID_PARAM says otherwise. Amazon's
  * own tag carries no sub-id — and Amazon purchases earn no cashback.
  */
+//
+// WHAT A NETWORK IS TOLD (review, 2026-12-08). A network link carries its
+// destination in the open (linksredirect.com/?url=<page>&subid=<click>), so
+// a search page handed to it told the network what the person was looking
+// for: a medicine's name from order_medicines, the interest behind a For
+// You card. That contradicted our own notice ("networks never receive your
+// interests"). So:
+//   - THROUGH A NETWORK ONLY THE STORE'S OWN ADDRESS GOES, with our opaque
+//     click id. Never a search, a product page or dates. The person lands
+//     on the store's front page with our tracking.
+//   - MEDICINES AND INSURANCE asked for by page are not tracked at all: the
+//     store opens on what was asked for, directly, and no network is in
+//     between. Opened with no page (the Services list), they are tracked
+//     like any other store.
+//   - Amazon's own tag is not a network: the link goes to Amazon and nobody
+//     else, so its search stays on the link.
+//   - Untracked links open the page asked for, as they always did.
+const PRIVATE_CATEGORIES = new Set(["Medicines", "Insurance"]);
+const isPrivate = (m) => PRIVATE_CATEGORIES.has(String((m && m.category) || ""));
+const samePage = (a, b) => String(a).replace(/\/+$/, "") === String(b).replace(/\/+$/, "");
+
 function trackedUrl(m, target, { clickId } = {}) {
-  const dest = deepLink(m, target) || m.url;
+  const home = m.url;
+  const page = deepLink(m, target);
+  // A page of the store's was asked for (not just the store).
+  const asked = Boolean(page) && !samePage(page, home);
+  const dest = page || home;
   m = { ...m, url: dest };
   // AMAZON (owner, 2026-12-08): AMAZON_MODE=commission adds our Associates
   // tag (commission only: Amazon forbids cashback, so it never earns any);
@@ -116,14 +141,17 @@ function trackedUrl(m, target, { clickId } = {}) {
   // (affiliate/networks, routed by AFFILIATE_ROUTES), our click id as
   // its sub-id.
   if (m.program === "network") {
+    // A medicine or a policy asked for by page: straight to the store.
+    if (asked && isPrivate(m)) return { url: dest, tracked: false, network: "" };
     const net = require("./networks").routeFor(m);
-    const url = net ? net.wrap(m, m.url, clickId) : null;
-    if (url) return { url, tracked: true, network: net.id };
-  }
-  // A development server with no affiliate account: network partners count
-  // as tracked and open plainly, so cashback can be tried end to end.
-  if (m.program === "network" && String(process.env.CASHBACK_SANDBOX || "").toLowerCase() === "on") {
-    return { url: m.url, tracked: true, network: "sandbox" };
+    const url = net ? net.wrap(m, home, clickId) : null;
+    if (url) return { url, tracked: true, network: net.id, landing: asked ? "home" : "" };
+    // A development server with no affiliate account: network partners
+    // count as tracked, so cashback can be tried end to end. It opens what
+    // a real network link would: the store's front page.
+    if (String(process.env.CASHBACK_SANDBOX || "").toLowerCase() === "on") {
+      return { url: home, tracked: true, network: "sandbox", landing: asked ? "home" : "" };
+    }
   }
   return { url: m.url, tracked: false, network: "" };
 }
@@ -138,8 +166,10 @@ function amazonMode() {
 /**
  * A SEARCH FOR ONE THING on a partner's own site (owner, 2026-12-07: "even
  * the affiliate link generation should be automated"). Fed to trackedUrl
- * as the target, so the user lands on "running shoes" at Myntra with our
- * tracking on the link. Null when the partner has no search we trust.
+ * as the target: an untracked link (and Amazon's own tag) opens the store
+ * on "running shoes"; a link tracked through a network opens the store's
+ * front page instead, because the search must not pass through the network
+ * (see trackedUrl). Null when the partner has no search we trust.
  */
 const enc = encodeURIComponent;
 const slug = (q) => String(q).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -186,4 +216,4 @@ function catalogue() {
   }));
 }
 
-module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH, amazonMode };
+module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH, amazonMode, isPrivate };
