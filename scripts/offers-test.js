@@ -23,6 +23,7 @@ const express = require("express");
 
 const store = require("../src/offers/store");
 const engine = require("../src/offers/engine");
+const routesMod = require("../src/offers/routes");
 const learn = require("../src/offers/learn");
 const merchants = require("../src/affiliate/merchants");
 
@@ -77,9 +78,19 @@ async function test(name, fn) {
     const myntra = merchants.BY_ID.get("myntra");
     assert.strictEqual(merchants.searchUrl(myntra, "running shoes"),
       "https://www.myntra.com/running-shoes?rawQuery=running%20shoes");
-    // The tracking is added around exactly that search.
+    // Tracked (the sandbox stands in for a network): the store's own
+    // address only; the search never rides on a tracked link.
     const t = merchants.trackedUrl(myntra, merchants.searchUrl(myntra, "running shoes"));
-    assert.match(t.url, /running/);
+    assert.deepStrictEqual([t.tracked, t.url, t.landing], [true, "https://www.myntra.com/", "home"]);
+    // Untracked: the store opens on the search.
+    const saved = process.env.CASHBACK_SANDBOX;
+    delete process.env.CASHBACK_SANDBOX;
+    try {
+      const plain = merchants.trackedUrl(myntra, merchants.searchUrl(myntra, "running shoes"));
+      assert.deepStrictEqual([plain.tracked, plain.url], [false, "https://www.myntra.com/running-shoes?rawQuery=running%20shoes"]);
+    } finally {
+      process.env.CASHBACK_SANDBOX = saved;
+    }
     assert.strictEqual(merchants.searchUrl(merchants.BY_ID.get("uber"), "anything"), null);
   });
 
@@ -90,9 +101,13 @@ async function test(name, fn) {
     try {
       const html = await (await fetch(`http://127.0.0.1:${server.address().port}/legal/privacy`)).text();
       assert.match(html, /Partner Offer/);
-      assert.match(html, /Personalised Offers is on unless you turn it off/);
+      assert.match(html, /Personalised Offers is off until you turn it on/);
+      assert.doesNotMatch(html, /on unless you turn it off/);
       assert.match(html, /An interest you delete is not learned again/);
-      assert.match(html, /never receive your name, phone number, email or interests/);
+      // Exactly what a network is handed, and what it is not.
+      assert.match(html, /the network receives the store's address and an anonymous click reference/);
+      assert.match(html, /not your name, phone number, email, interests or what you were looking for/);
+      assert.match(html, /medicine, health and insurance partners are never opened on a search through a network/);
       assert.doesNotMatch(html, /We do not show advertising/);
       assert.match(html, /Sponsored/);
     } finally {
@@ -136,15 +151,67 @@ async function test(name, fn) {
   const a = await mkUser("asha");
   await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [a]);
 
-  await test("Personalised Offers is on by default", async () => {
-    const c = await store.consent(a);
-    assert.strictEqual(c.personal, true);
-    assert.strictEqual(c.byDefault, true);
+  // Review, 2026-12-08 (DPDP Act): what a person says to the assistant is
+  // used for offers only after they say yes.
+  await test("Personalised Offers is OFF until the person turns it on; one tap on Home turns it on", async () => {
+    const fresh = await mkUser("fresh");
+    await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [fresh]);
+    const c = await store.consent(fresh);
+    assert.deepStrictEqual([c.personal, c.byDefault], [false, true]);
+    assert.strictEqual(await store.allowed(fresh), false);
+    // Nothing is learnt, and nothing they say is used.
+    await assert.rejects(store.addInterest(fresh, { topic: "fashion", detail: "running shoes", source: "auto" }), /Turn on Personalised Offers/);
+    assert.strictEqual(await engine.dailyOffer(fresh), null);
+    let r = await engine.forUser(fresh);
+    assert.strictEqual(r.personal, false);
+    assert.ok(r.offers.every((o) => !o.personal), "only the gender picks");
+    // The card that asks, first in the row.
+    const ask = r.offers[0];
+    assert.deepStrictEqual([ask.action, ask.key, ask.merchant], ["opt_in", "consent:personal", null]);
+    assert.match(ask.body, /Turn on Personalised Offers/);
+    // One tap (source for_you): on, and recorded with the notice they saw.
+    await store.setConsent(fresh, true, { source: "for_you", noticeVersion: store.NOTICE_VERSION, appBuild: 266 });
+    const ev = await db.one("SELECT value, source, notice_version FROM consent_events WHERE user_id = $1 ORDER BY id DESC LIMIT 1", [fresh]);
+    assert.deepStrictEqual([Number(ev.value), ev.source, ev.notice_version], [1, "for_you", "offers-v3"]);
+    r = await engine.forUser(fresh);
+    assert.strictEqual(r.personal, true);
+    assert.ok(!r.offers.some((o) => o.action === "opt_in"), "not asked again");
+    // Turned off: not asked again either (they decided).
+    await store.setConsent(fresh, false, { source: "offers_screen" });
+    r = await engine.forUser(fresh);
+    assert.ok(!r.offers.some((o) => o.action === "opt_in"));
+    assert.strictEqual(routesMod.NOTICE.version, "offers-v3");
+    assert.match(routesMod.NOTICE.body, /^Personalised Offers is off until you turn it on\./);
+    assert.match(routesMod.NOTICE.body, /the network receives the store's address and an anonymous click reference, and nothing else/);
+  });
+
+  await test("an account that had interests under the earlier on-by-default rule keeps it on; one with none starts off", async () => {
+    const had = await mkUser("had");
+    const none = await mkUser("none");
+    await db.run("INSERT INTO offer_interests (user_id, topic, detail, source, created_at) VALUES ($1,'fashion','kurta','auto',$2)", [had, Date.now()]);
+    await db.run("DELETE FROM offer_prefs WHERE user_id = 0");
+    await store._keepEarlierDefault();
+    const c = await store.consent(had);
+    assert.deepStrictEqual([c.personal, c.byDefault], [true, false]);
+    assert.strictEqual((await db.one("SELECT source FROM offer_prefs WHERE user_id = $1", [had])).source, "default-before-v3");
+    assert.strictEqual((await db.one("SELECT COUNT(*)::int AS n FROM consent_events WHERE user_id = $1", [had])).n, 0, "no consent is invented");
+    assert.strictEqual((await store.consent(none)).personal, false);
+    // Once only: a later account with interests is not swept up.
+    const later = await mkUser("later");
+    await db.run("INSERT INTO offer_interests (user_id, topic, detail, source, created_at) VALUES ($1,'fashion','saree','auto',$2)", [later, Date.now()]);
+    await store._keepEarlierDefault();
+    assert.strictEqual((await store.consent(later)).personal, false);
+    await db.run("DELETE FROM offer_interests WHERE user_id = $1", [later]);
+  });
+
+  // Asha says yes: the rest of this suite is about what happens then.
+  await test("Asha turns Personalised Offers on", async () => {
+    await store.setConsent(a, true, { source: "offers_screen" });
     assert.strictEqual(await store.allowed(a), true);
   });
 
   await test("nothing known yet: fashion for the user's gender fills the row, in a new order each day", async () => {
-    const z = await mkUser("zero");
+    const z = await mkUser("zero"); await store.setConsent(z, true, { source: "offers_screen" });
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [z]);
     const now = Date.UTC(2026, 11, 8, 6, 0);
     const dayNo = Math.floor((now + 330 * 60_000) / 86_400_000);
@@ -233,15 +300,15 @@ async function test(name, fn) {
         }
       }
     };
-    const m = await mkUser("man");
+    const m = await mkUser("man"); await store.setConsent(m, true, { source: "offers_screen" });
     await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [m]);
     await check(m, "m", womens, "male");
-    const f = await mkUser("woman");
+    const f = await mkUser("woman"); await store.setConsent(f, true, { source: "offers_screen" });
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [f]);
     await check(f, "f", mens, "female");
-    const u = await mkUser("unset");
+    const u = await mkUser("unset"); await store.setConsent(u, true, { source: "offers_screen" });
     await check(u, "u", new RegExp(`${womens.source}|${mens.source}`, "i"), "unset");
-    const o = await mkUser("other");
+    const o = await mkUser("other"); await store.setConsent(o, true, { source: "offers_screen" });
     await db.run("UPDATE users SET gender = 'other' WHERE id = $1", [o]);
     await check(o, "u", new RegExp(`${womens.source}|${mens.source}`, "i"), "other");
     // A man's running shoes are searched and pictured as men's.
@@ -303,7 +370,7 @@ async function test(name, fn) {
   });
 
   await test("a patient's or client's birthday is never used for offers", async () => {
-    const d = await mkUser("doctor");
+    const d = await mkUser("doctor"); await store.setConsent(d, true, { source: "offers_screen" });
     await store.setConsent(d, true);
     await person(d, "Patient Meena", "patient", ...inDays(1));
     await person(d, "Client Arun", "client", ...inDays(1));
@@ -329,7 +396,7 @@ async function test(name, fn) {
   });
 
   await test("learned automatically from the assistant and the shopping list, newest first", async () => {
-    const u = await mkUser("learner");
+    const u = await mkUser("learner"); await store.setConsent(u, true, { source: "offers_screen" });
     const got = await learn.fromTurn(u, "I want to buy running shoes under 3000");
     assert.strictEqual(got.source, "auto");
     await learn.fromItems(u, [{ name: "Bluetooth speaker", category: "electronics_accessories" },
@@ -346,7 +413,7 @@ async function test(name, fn) {
     const images = require("../src/offers/images");
     await images._idle();
     made.length = 0;
-    const u = await mkUser("photo");
+    const u = await mkUser("photo"); await store.setConsent(u, true, { source: "offers_screen" });
     await learn.fromTurn(u, "I want to buy a 1.5 ton AC");
     await images._idle();
     const ac = () => made.filter((p) => /1\.5 ton ac/.test(p)).length;
@@ -356,7 +423,7 @@ async function test(name, fn) {
     const o = (await engine.forUser(u)).offers[0];
     assert.match(o.image, /^\/offer-img\/[a-f0-9]{24}\.jpg$/, "the address is a hash, nothing readable");
     // A second user wanting the same thing reuses it.
-    const v = await mkUser("photo2");
+    const v = await mkUser("photo2"); await store.setConsent(v, true, { source: "offers_screen" });
     await learn.fromTurn(v, "I'm looking for a 1.5 ton AC");
     await images._idle();
     assert.strictEqual(ac(), 1, "made once for everyone");
@@ -376,14 +443,23 @@ async function test(name, fn) {
     }
   });
 
-  await test("GET /go/<store>?q= opens a tracked search for those words; anything else stays on the store", async () => {
+  await test("GET /go/<store>?q=: untracked it opens the search; tracked it opens the store and says so; another site is never opened", async () => {
     const app = express();
     app.use("/go", (req, _res, next) => { req.user = { sub: "" }; next(); }, require("../src/routes/go"));
     const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
     try {
       const base = `http://127.0.0.1:${server.address().port}/go`;
       let j = await (await fetch(`${base}/flipkart?q=${encodeURIComponent("smart tv")}`)).json();
-      assert.match(j.url, /flipkart\.com\/search\?q=smart%20tv/);
+      assert.deepStrictEqual([j.url, j.tracked, j.landing], ["https://www.flipkart.com/", true, "home"]);
+      const saved = process.env.CASHBACK_SANDBOX;
+      delete process.env.CASHBACK_SANDBOX;
+      try {
+        j = await (await fetch(`${base}/flipkart?q=${encodeURIComponent("smart tv")}`)).json();
+        assert.match(j.url, /flipkart\.com\/search\?q=smart%20tv/);
+        assert.deepStrictEqual([j.tracked, j.landing], [false, undefined]);
+      } finally {
+        process.env.CASHBACK_SANDBOX = saved;
+      }
       j = await (await fetch(`${base}/flipkart?url=${encodeURIComponent("https://evil.example/x")}`)).json();
       assert.match(j.url, /^https:\/\/www\.flipkart\.com\/$/);
     } finally {
@@ -392,7 +468,7 @@ async function test(name, fn) {
   });
 
   await test("an interest the user deletes is never learned again", async () => {
-    const u = await mkUser("deleter");
+    const u = await mkUser("deleter"); await store.setConsent(u, true, { source: "offers_screen" });
     const i = await learn.fromTurn(u, "I'm looking for a gaming laptop");
     assert.ok(await store.removeInterest(u, i.id));
     assert.strictEqual(await learn.fromTurn(u, "I'm looking for a gaming laptop"), null);
@@ -430,13 +506,25 @@ async function test(name, fn) {
     try {
       let r = await call("GET", "/");
       assert.strictEqual(r.status, 200);
-      assert.strictEqual(r.j.consent.personal, true);
+      assert.strictEqual(r.j.consent.personal, false, "off until they turn it on");
       assert.strictEqual(r.j.consent.byDefault, true);
       assert.strictEqual(r.j.notice.version, store.NOTICE_VERSION);
+      assert.deepStrictEqual(Object.keys(r.j.notice.optIn).sort(), ["body", "button", "title"]);
       assert.strictEqual(r.j.guide, undefined, "no guide: personal things only");
-      assert.strictEqual(r.j.offers.length, engine.MIN_CARDS, "fashion picks from the first open");
+      assert.strictEqual(r.j.offers.length, engine.MIN_CARDS, "the card that asks, then fashion picks, from the first open");
+      assert.strictEqual(r.j.offers[0].action, "opt_in");
+      assert.deepStrictEqual(r.j.interests, []);
+      // Nothing can be added while it is off.
+      r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
+      assert.strictEqual(r.status, 409);
       r = await call("PUT", "/consent", { on: true, noticeVersion: "old" });
       assert.strictEqual(r.status, 400);
+      // The one tap on Home.
+      r = await call("PUT", "/consent", { on: true, noticeVersion: store.NOTICE_VERSION, source: "for_you" });
+      assert.strictEqual(r.j.personal, true);
+      r = await call("GET", "/");
+      assert.deepStrictEqual([r.j.consent.personal, r.j.consent.byDefault], [true, false]);
+      assert.ok(!r.j.offers.some((o) => o.action === "opt_in"));
       r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
       assert.strictEqual(r.status, 200);
       const id = r.j.interest.id;

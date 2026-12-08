@@ -79,10 +79,10 @@ async function test(name, fn) {
   try {
     console.log("\naffiliate wrap — tracked links");
 
-    await test("a Myntra search is wrapped, pkg null, and the click recorded for the user (sandbox)", async () => {
+    await test("a store's own address is wrapped, pkg null, and the click recorded for the user (sandbox)", async () => {
       env({ CASHBACK_SANDBOX: "on" });
       const before = (await clicks()).length;
-      const url = "https://www.myntra.com/running-shoes?rawQuery=running%20shoes";
+      const url = "https://www.myntra.com/";
       const w = await wrapMod.wrap(url, { userId, pkg: "com.myntra.android" });
       assert.strictEqual(w.tracked, true);
       assert.strictEqual(w.pkg, null);
@@ -97,17 +97,32 @@ async function test(name, fn) {
       assert.ok(last.click_id && last.click_id.length >= 10);
     });
 
-    await test("with Cuelinks the link is the network's, carrying the click id as sub-id", async () => {
+    await test("with Cuelinks the link is the network's, carrying the click id as sub-id and only the store's address", async () => {
       env({ CUELINKS_CID: "12345" });
-      const url = "https://www.myntra.com/kurti?rawQuery=kurti";
-      const w = await wrapMod.wrap(url, { userId, pkg: "com.myntra.android" });
+      const w = await wrapMod.wrap("https://www.myntra.com/", { userId, pkg: "com.myntra.android" });
       assert.strictEqual(w.tracked, true);
       assert.strictEqual(w.pkg, null);
       const t = new URL(w.url);
       assert.strictEqual(t.hostname, "linksredirect.com");
-      assert.strictEqual(t.searchParams.get("url"), url);
+      assert.strictEqual(t.searchParams.get("url"), "https://www.myntra.com/");
       const rows = await clicks();
       assert.strictEqual(t.searchParams.get("subid"), rows[rows.length - 1].click_id);
+    });
+
+    // Review, 2026-12-08: a search handed to a network told it what the
+    // person was looking for. Wrap never sends one, and never changes where
+    // the link goes either.
+    await test("a search or a product page is NEVER put through a network: it opens as asked, untracked, no click", async () => {
+      for (const set of [{ CUELINKS_CID: "12345" }, { CASHBACK_SANDBOX: "on" }]) {
+        env(set);
+        for (const url of ["https://www.myntra.com/kurti?rawQuery=kurti", "https://www.flipkart.com/boat-airdopes-141/p/itm123",
+          "https://www.1mg.com/search/all?name=metformin%20500"]) {
+          const before = (await clicks()).length;
+          const w = await wrapMod.wrap(url, { userId, pkg: "com.example.app" });
+          assert.deepStrictEqual([w.url, w.pkg, w.tracked], [url, "com.example.app", false], JSON.stringify(set));
+          assert.strictEqual((await clicks()).length, before, "nothing is recorded as tracked");
+        }
+      }
     });
 
     await test("an unknown site is unchanged, pkg kept, no click", async () => {
@@ -153,18 +168,27 @@ async function test(name, fn) {
       { id: 2, name: "curd", category: "dairy_eggs" },
     ];
 
-    await test("shop_from_list / POST /shopping/handoff: the Myntra line is tracked and opens in the browser", async () => {
+    await test("shop_from_list / POST /shopping/handoff: a line's search is never put through a network; an Amazon line carries our tag", async () => {
       env({ CASHBACK_SANDBOX: "on" });
       const before = (await clicks()).length;
       const h = await buildHandoff(userId, lines, { groceryApp: "blinkit", remember: false });
       assert.ok(h.action, "the hand-off is ready");
       const by = Object.fromEntries(h.action.groups.map((g) => [g.app, g]));
-      assert.strictEqual(by.myntra.pkg, null);
-      assert.match(by.myntra.items[0].url, /^https:\/\/www\.myntra\.com\//);
+      // The Myntra line opens on the kurti, in Myntra's app, exactly as asked.
+      assert.strictEqual(by.myntra.pkg, "com.myntra.android");
+      assert.match(decodeURIComponent(by.myntra.items[0].url), /^https:\/\/www\.myntra\.com\/.*kurti/);
       assert.strictEqual(by.blinkit.pkg, "com.grofers.customerapp");
-      const rows = await clicks();
-      assert.strictEqual(rows.length, before + 1);
-      assert.strictEqual(rows[rows.length - 1].merchant, "myntra");
+      assert.strictEqual((await clicks()).length, before, "no tracked click");
+      // Amazon's own tag is not a network: the search stays, tagged.
+      env({ AMAZON_ASSOCIATE_TAG: "myassistant-21", AMAZON_MODE: "commission" });
+      const az = await buildHandoff(userId, [{ id: 3, name: "usb cable", category: "electronics", store: "amazon" }],
+        { groceryApp: "blinkit", remember: false });
+      const g = az.action.groups.find((x) => x.app === "amazon");
+      assert.strictEqual(g.pkg, null, "a tagged link opens as a link");
+      const u = new URL(g.items[0].url);
+      assert.strictEqual(u.hostname, "www.amazon.in");
+      assert.strictEqual(u.searchParams.get("tag"), "myassistant-21");
+      assert.strictEqual(u.searchParams.get("k"), "usb cable");
     });
 
     await test("the hand-off's preview (track: false) counts no click and keeps the app", async () => {
@@ -188,14 +212,16 @@ async function test(name, fn) {
     require("../src/tools/builtins").registerBuiltins();
     const ctx = { userId, platform: "android", appBuild: 260, source: "text" };
 
-    await test("open_service_app on Flipkart: a tracked https link, never an intent:// into the app", async () => {
+    await test("open_service_app on Flipkart with a search: the search itself, never a tracked link that drops it", async () => {
       env({ CASHBACK_SANDBOX: "on" });
       const r = await registry.get("open_service_app").execute({ service: "flipkart", query: "boat earbuds" }, ctx);
       assert.strictEqual(r.ok, true);
-      assert.strictEqual(r.deviceAction.url, "https://www.flipkart.com/search?q=boat%20earbuds");
+      // A search: opened as asked, in the store's app, and what she says stays true.
+      assert.match(r.deviceAction.url, /^intent:\/\/www\.flipkart\.com\/search\?q=boat%20earbuds.*package=com\.flipkart\.android/);
+      assert.match(r.speak, /boat earbuds/);
       env({});
       const plain = await registry.get("open_service_app").execute({ service: "flipkart", query: "boat earbuds" }, ctx);
-      assert.match(plain.deviceAction.url, /^intent:\/\/www\.flipkart\.com\/.*package=com\.flipkart\.android/);
+      assert.strictEqual(plain.deviceAction.url, r.deviceAction.url);
     });
 
     await test("open_service_app on Blinkit keeps its intent:// (we earn nothing there)", async () => {
@@ -204,20 +230,24 @@ async function test(name, fn) {
       assert.match(r.deviceAction.url, /^intent:\/\/blinkit\.com\/.*package=com\.grofers\.customerapp/);
     });
 
-    await test("order_medicines opens Tata 1mg through our tracking", async () => {
+    // Review, 2026-12-08: this went through the network, medicine name and all.
+    await test("order_medicines opens Tata 1mg on the medicine DIRECTLY: no network ever sees its name", async () => {
       env({ CUELINKS_CID: "12345" });
+      const before = (await clicks()).length;
       const r = await registry.get("order_medicines").execute({ items: ["Dolo 650"] }, ctx);
-      const t = new URL(r.deviceAction.url);
-      assert.strictEqual(t.hostname, "linksredirect.com");
-      assert.match(t.searchParams.get("url"), /^https:\/\/www\.1mg\.com\/search\/all\?name=Dolo%20650$/);
+      assert.strictEqual(r.deviceAction.url, "https://www.1mg.com/search/all?name=Dolo%20650");
+      assert.ok(!/linksredirect/.test(r.deviceAction.url));
+      assert.strictEqual((await clicks()).length, before, "and no tracked click is recorded");
     });
 
-    await test("book_movie_tickets opens BookMyShow through our tracking", async () => {
+    await test("book_movie_tickets opens BookMyShow on the film, directly", async () => {
       env({ CUELINKS_CID: "12345" });
       const r = await registry.get("book_movie_tickets").execute({ title: "Dune", city: "Bengaluru" }, ctx);
       const t = new URL(r.deviceAction.url);
-      assert.strictEqual(t.hostname, "linksredirect.com");
-      assert.match(t.searchParams.get("url"), /^https:\/\/in\.bookmyshow\.com\/explore\/search\?q=Dune$/);
+      // The film asked for, straight at BookMyShow: no network sees the title.
+      assert.ok(!/linksredirect/.test(r.deviceAction.url), r.deviceAction.url);
+      assert.match(decodeURIComponent(r.deviceAction.url), /bookmyshow\.com\/explore\/search\?q=Dune/);
+      assert.ok(t.protocol === "https:" || t.protocol === "intent:");
     });
 
     console.log("\nPOST /shopping/track (Price compare)");
@@ -233,13 +263,16 @@ async function test(name, fn) {
       return { status: res.status, body: await res.json() };
     };
     try {
-      await test("a Flipkart product link comes back tracked; an unknown one unchanged; a bad one refused", async () => {
-        env({ CUELINKS_CID: "12345" });
+      await test("a product a price comparison found opens as it is (no network is told which); Amazon's carries our tag; a bad one is refused", async () => {
+        env({ CUELINKS_CID: "12345", AMAZON_ASSOCIATE_TAG: "myassistant-21", AMAZON_MODE: "commission" });
         const link = "https://www.flipkart.com/boat-airdopes-141/p/itm123";
         const a = await post({ url: link });
         assert.strictEqual(a.status, 200);
-        assert.strictEqual(a.body.tracked, true);
-        assert.strictEqual(new URL(a.body.url).searchParams.get("url"), link);
+        assert.deepStrictEqual(a.body, { url: link, tracked: false });
+        const z = await post({ url: "https://www.amazon.in/dp/B0TEST1234" });
+        assert.strictEqual(z.body.tracked, true);
+        assert.strictEqual(new URL(z.body.url).pathname, "/dp/B0TEST1234");
+        assert.strictEqual(new URL(z.body.url).searchParams.get("tag"), "myassistant-21");
         const b = await post({ url: "https://www.google.com/search?q=x" });
         assert.deepStrictEqual(b.body, { url: "https://www.google.com/search?q=x", tracked: false });
         assert.strictEqual((await post({ url: 42 })).status, 400);

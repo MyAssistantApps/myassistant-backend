@@ -81,6 +81,7 @@ function card(m, { key, title, body, reason = "", personal = false, cashback = f
     // Who the pick is for: "m", "f" or "u" (gender.js).
     gender: g,
     // "set_gender": the card asks the user to set their gender.
+    // "opt_in": the card turns Personalised Offers on (PUT /offers/consent).
     action,
     // The words searched at each store ("watches for men").
     query: words,
@@ -268,7 +269,9 @@ function storesIn(categories, cb, { topic = "", detail = "" } = {}) {
  */
 async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14, general = false } = {}) {
   const uid = Number(userId);
-  const personal = await store.allowed(uid);
+  let state = { personal: false, byDefault: false };
+  try { state = await store.consent(uid); } catch (_) { /* treated as off */ }
+  const personal = state.personal === true;
   // The profile's gender decides what may be shown, consent or not.
   const g = await gender.ofUser(uid);
   const cb = await cashbackStores();
@@ -313,6 +316,18 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
         words: who.words || "", cb,
       }));
     }
+  }
+
+  // NEVER ASKED YET: one card that turns Personalised Offers on with a tap
+  // (review, 2026-12-08: it is off until the person says yes). Not shown
+  // again once they have decided either way; the switch stays under
+  // Offers & Savings.
+  if (!personal && state.byDefault && uid > 0) {
+    push(card(null, {
+      key: "consent:personal", action: "opt_in",
+      title: "Offers Chosen for You", body: "Turn on Personalised Offers to see picks based on what you are shopping for.",
+      reason: "Off until you turn it on",
+    }));
   }
 
   // Not known yet: one card asking for it, so the picks can suit them.

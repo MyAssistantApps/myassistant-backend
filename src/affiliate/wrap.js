@@ -17,6 +17,17 @@
  * Anything else — an unknown site, a partner we earn nothing on right now
  * (Blinkit, Swiggy…), Amazon without our Associates tag — comes back
  * unchanged, pkg and all.
+ *
+ * WRAP NEVER CHANGES WHERE A LINK GOES (review, 2026-12-08). A link tracked
+ * through a network may carry only the store's own address, never a search
+ * or a product page (merchants.js trackedUrl). Everything that calls wrap
+ * asked for one exact page: the search the owner spoke, each line of a
+ * shopping list, the product a price comparison found. Sending those to the
+ * store's front page instead would open the same page once per shopping
+ * line, lose the product that was compared, and make the assistant say it
+ * opened something it did not. So when tracking would mean dropping the
+ * page, the link comes back unchanged and untracked. A store opened with no
+ * page, and Amazon on its own tag, are tracked as before.
  */
 const merchants = require("./merchants");
 
@@ -84,6 +95,8 @@ function wrapSync(url, { pkg = null } = {}) {
     return same;
   }
   if (!out || !out.tracked || !out.url) return { ...same, merchant: m.id };
+  // Tracked only by giving up the page asked for: not here (see above).
+  if (out.landing === "home") return { ...same, merchant: m.id };
   return { url: out.url, pkg: null, tracked: true, merchant: m.id, network: out.network || "", clickId };
 }
 

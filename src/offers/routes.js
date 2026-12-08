@@ -19,13 +19,24 @@ const { tzFromReq } = require("../services/tz");
 const NOTICE = {
   version: store.NOTICE_VERSION,
   title: "Personalised Offers",
+  // What is said here is what the code does: store.js (off until turned
+  // on), learn.js (what is learnt), affiliate/merchants.js trackedUrl (what
+  // a network is handed). Change the code and this together, and the
+  // version with them (store.NOTICE_VERSION).
   body:
-    "Personalised Offers is on unless you turn it off. We learn what you are shopping for from what you ask the " +
-    "assistant and add to your shopping list, and use it, with the birthdays you asked us to remember, to pick " +
-    "Partner Offers for you. The matching happens on our servers. Stores and affiliate networks never receive " +
-    "your name, number or interests, only an anonymous click reference when you open an offer. We never use " +
-    "health, religion, money or family details. You can delete any interest, and turning this off deletes " +
-    "them all straight away.",
+    "Personalised Offers is off until you turn it on. While it is on, we learn what you are shopping for from " +
+    "what you ask the assistant and add to your shopping list, and use it, with the birthdays you asked us to " +
+    "remember, to pick Partner Offers for you. The matching happens on our servers. When you open an offer " +
+    "through an affiliate network, the network receives the store's address and an anonymous click reference, " +
+    "and nothing else: not your name, your number, your interests or what you were looking for. The store " +
+    "you open sees what you do on its own site, as on any visit. We never use health, religion, money or " +
+    "family details. You can delete any interest, and turning this off deletes them all straight away.",
+  // The one-tap card on Home (engine.js action "opt_in").
+  optIn: {
+    title: "Offers Chosen for You",
+    body: "Turn on Personalised Offers to see picks based on what you are shopping for.",
+    button: "Turn On",
+  },
 };
 
 const uidOf = (req) => Number(req.user?.sub);
