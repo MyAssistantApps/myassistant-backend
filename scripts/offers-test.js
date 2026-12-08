@@ -472,6 +472,48 @@ async function test(name, fn) {
     }
   });
 
+  // Owner, 2026-12-08, the day For You went live: "the smartwatch is not
+  // loading, nothing is loading ... don't let the server generate".
+  await test("the pictures ship with the server: every pick shown has its photo at once, and the server makes none", async () => {
+    const images = require("../src/offers/images");
+    const fs = require("fs");
+    const path = require("path");
+    const shipped = fs.readdirSync(images.BUNDLED).filter((f) => /^[a-f0-9]{24}\.jpg$/.test(f));
+    assert.ok(shipped.length >= 37, `${shipped.length} pictures shipped`);
+    const starters = new Set(engine.STARTER_ITEMS.map((it) => `${images.keyOf(it.p, it.k, it.g)}.jpg`));
+    assert.ok(shipped.every((f) => starters.has(f)), "only the starter cards' pictures are shipped");
+    for (const f of shipped) {
+      const b = fs.readFileSync(path.join(images.BUNDLED, f));
+      assert.ok(b.length > 5000 && b[0] === 0xff && b[1] === 0xd8, `${f} is a JPEG`);
+    }
+    // Enough photographed picks for every kind of account to fill the row.
+    for (const g of ["m", "f", "u"]) {
+      const with_ = engine.startersFor(g, 20000).filter((it) => ["u", g].includes(it.g) && images.pathFor(it.p, it.k, it.g));
+      assert.ok(with_.length >= engine.MIN_CARDS, `${g}: ${with_.length} photographed picks`);
+    }
+    for (const t of ["Smartwatches", "Sports Shoes"]) {
+      const it = engine.STARTER_ITEMS.find((x) => x.t === t && x.g === "m");
+      assert.ok(it && images.pathFor(it.p, it.k, it.g), `the men's ${t} card has its photo`);
+    }
+    // Making pictures at run time is off unless OFFER_IMAGE_GEN=on.
+    assert.strictEqual(images.genOn(), false);
+    const saved = process.env.OFFER_IMAGE_GEN;
+    process.env.OFFER_IMAGE_GEN = "on";
+    assert.strictEqual(images.genOn(), true);
+    if (saved === undefined) delete process.env.OFFER_IMAGE_GEN; else process.env.OFFER_IMAGE_GEN = saved;
+    // Served from the shipped folder, publicly, with nothing made first.
+    const app = express();
+    app.use("/offer-img", images.router());
+    const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+    try {
+      const r = await fetch(`http://127.0.0.1:${server.address().port}/offer-img/${shipped[0]}`);
+      assert.strictEqual(r.status, 200);
+      assert.match(r.headers.get("content-type"), /jpeg/);
+    } finally {
+      server.close();
+    }
+  });
+
   await test("GET /go/<store>?q=: untracked it opens the search; tracked it opens the store and says so; another site is never opened", async () => {
     const app = express();
     app.use("/go", (req, _res, next) => { req.user = { sub: "" }; next(); }, require("../src/routes/go"));

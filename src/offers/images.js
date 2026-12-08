@@ -16,12 +16,25 @@
  * Bounded: one picture at a time, at most OFFER_IMAGES_PER_DAY (default
  * 150) new pictures a day, and an item that failed is tried again after an
  * hour, not on every load.
+ *
+ * THE PICTURES SHIP WITH THE SERVER, AND THE SERVER MAKES NONE (owner,
+ * 2026-12-08, the day For You went live: "the smartwatch is not loading,
+ * nothing is loading ... don't let the server generate"). Made on demand,
+ * the first people to open For You saw blank cards, and the live server
+ * stalled after six pictures. Every starter card's picture is now a file in
+ * src/offers/photos/ (named by the same key), there from the first request
+ * on any server, with nothing to wait for and nothing to pay for. Making
+ * pictures at run time is OFF unless OFFER_IMAGE_GEN=on; a card whose item
+ * has no picture shows its coloured tile, as before. A picture made at run
+ * time, when that is on, still wins over the bundled one.
  */
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
 const DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, "..", "..", "data"), "offer-images");
+/** The pictures that ship with the server (see above). */
+const BUNDLED = path.join(__dirname, "photos");
 const PATH_PREFIX = "/offer-img/";
 const RETRY_MS = 60 * 60_000;
 
@@ -49,6 +62,22 @@ function keyOf(item, topic = "", g = "u") {
 
 function fileOf(key) {
   return path.join(DIR, `${key}.jpg`);
+}
+
+/** The picture to serve for a key: made here, else shipped; null when neither. */
+function existing(key) {
+  if (!/^[a-f0-9]{24}$/.test(String(key))) return null;
+  for (const f of [fileOf(key), path.join(BUNDLED, `${key}.jpg`)]) {
+    try {
+      if (fs.existsSync(f)) return f;
+    } catch (_) { /* not there */ }
+  }
+  return null;
+}
+
+/** Making pictures at run time: off unless OFFER_IMAGE_GEN=on. */
+function genOn() {
+  return String(process.env.OFFER_IMAGE_GEN || "").trim().toLowerCase() === "on";
 }
 
 /** Said in every men's or women's picture's description. */
@@ -94,10 +123,7 @@ function today() {
 function pathFor(item, topic = "", g = "u") {
   const key = keyOf(item, topic, g);
   if (!key) return "";
-  try {
-    if (fs.existsSync(fileOf(key))) return `${PATH_PREFIX}${key}.jpg`;
-  } catch (_) { /* none */ }
-  return "";
+  return existing(key) ? `${PATH_PREFIX}${key}.jpg` : "";
 }
 
 /**
@@ -108,6 +134,7 @@ function pathFor(item, topic = "", g = "u") {
 let stubbed = false;
 function canMake() {
   if (stubbed) return true;
+  if (!genOn()) return false;
   try {
     return require("../services/imagegen").providerOrder("photo").length > 0;
   } catch (_) {
@@ -199,8 +226,8 @@ function router() {
   r.get("/:file", (req, res) => {
     const m = /^([a-f0-9]{24})\.jpg$/.exec(String(req.params.file));
     if (!m) return res.status(404).end();
-    const f = fileOf(m[1]);
-    if (!fs.existsSync(f)) return res.status(404).end();
+    const f = existing(m[1]);
+    if (!f) return res.status(404).end();
     res.set("Cache-Control", "public, max-age=604800, immutable");
     res.type("jpg").sendFile(f);
   });
@@ -208,7 +235,9 @@ function router() {
 }
 
 module.exports = {
-  keyOf, pathFor, want, promptFor, router, drain, DIR, PATH_PREFIX,
+  keyOf, pathFor, want, promptFor, router, drain, DIR, BUNDLED, PATH_PREFIX, genOn,
+  /** A test has put its own picture maker in. */
+  stubbed: () => stubbed,
   _setGenerate: (fn) => { generate = fn; stubbed = true; },
   /** Tests: resolves once nothing is queued or being made. */
   _idle: async () => { while (running || queue.length) await new Promise((r) => setTimeout(r, 5)); },
