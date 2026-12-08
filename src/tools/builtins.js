@@ -3178,6 +3178,10 @@ function registerBuiltins() {
               : "I'll ring your phone now.",
           };
         } catch (e) {
+          if (e?.reason === "plan") {
+            // Paid plans only (billing/service allowed "call"): say so.
+            return { ok: false, error: "AI phone calls need a paid plan; tell the user exactly this and offer to remind them instead", speak: e.message };
+          }
           if (e?.code === "quota") {
             return { ok: false, error: "today's limit for placed calls is reached" };
           }
@@ -5030,6 +5034,10 @@ function registerBuiltins() {
       if (!ctx.userId) return { ok: false, error: "not signed in" };
       const prompt = String(args.prompt || "").trim().slice(0, 1400);
       if (!prompt) return { ok: false, error: "describe what to draw" };
+      // Paid plans only, enforced here, not only hidden in the app (owner,
+      // 2026-12-08). Only the wallet's "enforce" mode ever says no.
+      const may = await require("../billing/service").allowed(ctx.userId, "image").catch(() => ({ ok: true }));
+      if (!may.ok) return { ok: false, error: may.code, speak: may.message };
       try {
         const { generateImage } = require("../services/imagegen");
         // enhance: a short prompt-writer pass (skipped when the prompt is
