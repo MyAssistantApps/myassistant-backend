@@ -20,7 +20,7 @@ const express = require("express");
 
 const ENV = ["CASHBACK", "CASHBACK_SHARE_PCT", "CASHBACK_MIN_PAYOUT_INR", "CASHBACK_REVIEW_ABOVE_INR",
   "CASHBACK_HOOK_SECRET", "CASHBACK_HOOK_FIELDS", "CASHBACK_SANDBOX", "CUELINKS_CID", "CUELINKS_SUBID_PARAM",
-  "AMAZON_ASSOCIATE_TAG"];
+  "AMAZON_ASSOCIATE_TAG", "AMAZON_MODE"];
 function env(set) {
   for (const k of ENV) delete process.env[k];
   Object.assign(process.env, set);
@@ -96,7 +96,7 @@ async function test(name, fn) {
     assert.strictEqual(t.network, "cuelinks");
     env({ CUELINKS_CID: "777", CUELINKS_SUBID_PARAM: "subid2" });
     assert.strictEqual(new URL(merchants.trackedUrl(myntra, null, { clickId: "c0ffee" }).url).searchParams.get("subid2"), "c0ffee");
-    env({ AMAZON_ASSOCIATE_TAG: "ours-21" });
+    env({ AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission" });
     const a = merchants.trackedUrl(merchants.BY_ID.get("amazon"), null, { clickId: "c0ffee" });
     assert.ok(!a.url.includes("c0ffee"));
     assert.strictEqual(a.network, "amazon");
@@ -110,9 +110,9 @@ async function test(name, fn) {
 
   await test("who earns cashback: on, tracked, not Amazon, not switched off by the owner", () => {
     const myntra = merchants.BY_ID.get("myntra"), amazon = merchants.BY_ID.get("amazon"), swiggy = merchants.BY_ID.get("swiggy");
-    env({ CUELINKS_CID: "777", AMAZON_ASSOCIATE_TAG: "ours-21" });
+    env({ CUELINKS_CID: "777", AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission" });
     assert.strictEqual(service.eligible(myntra, null), false, "the feature is off by default");
-    env({ CASHBACK: "on", CUELINKS_CID: "777", AMAZON_ASSOCIATE_TAG: "ours-21" });
+    env({ CASHBACK: "on", CUELINKS_CID: "777", AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission" });
     assert.strictEqual(service.eligible(myntra, null), true);
     assert.strictEqual(service.eligible(myntra, { enabled: false }), false);
     assert.strictEqual(service.eligible(amazon, null), false, "Amazon forbids rewarding its links");
@@ -235,7 +235,7 @@ async function test(name, fn) {
   });
 
   await test("Amazon, an unknown click and a very large amount are never paid on a report's word alone", async () => {
-    env({ ...ON, AMAZON_ASSOCIATE_TAG: "ours-21" });
+    env({ ...ON, AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission" });
     const ca = await click(ravi, "amazon");
     assert.strictEqual((await report(ca, "R4", 100)).txn.cashbackPaise, 0, "Amazon earns no cashback");
     env(ON);
@@ -292,7 +292,7 @@ async function test(name, fn) {
   });
 
   await test("the store the network names decides; an unknown status word, network or absurd amount pays nobody", async () => {
-    env({ ...ON, AMAZON_ASSOCIATE_TAG: "ours-21" });
+    env({ ...ON, AMAZON_ASSOCIATE_TAG: "ours-21", AMAZON_MODE: "commission" });
     const c = await click(ravi, "myntra");
     // Opened Myntra, but the purchase was at a store that never earns cashback.
     const amazon = await report(c, "S5", 90, "pending", { merchantName: "Amazon" });

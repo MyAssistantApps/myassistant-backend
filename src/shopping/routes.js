@@ -15,6 +15,12 @@
  *   POST   /shopping/handoff          { ids?:[id], app?, groceryApp? }
  *                                     -> { handoff:{type:"shop_handoff",groups}|null, summary,
  *                                          needsGroceryApp:[names], groceryApps:[labels], rememberedGroceryApp }
+ *   POST   /shopping/track            { url } -> { url, tracked }
+ *                                     Price compare's store links (2026-12-08): the link with our
+ *                                     affiliate tracking when it is on a partner we earn on (the
+ *                                     click counted for this user), else unchanged. tracked: true
+ *                                     -> the phone opens THIS url in the browser, never the store's
+ *                                     app by package nor its own WebView.
  */
 const router = require("express").Router();
 const store = require("./store");
@@ -258,6 +264,17 @@ router.post("/handoff", async (req, res) => {
   } catch (e) {
     sendError(res, e);
   }
+});
+
+router.post("/track", async (req, res) => {
+  const userId = uid(req, res);
+  if (!userId || tooBig(req, res, 4 * 1024)) return;
+  const url = req.body?.url;
+  if (typeof url !== "string" || !url || url.length > 2048) {
+    return fail(res, 400, "bad_url", "url must be a web address");
+  }
+  const w = await require("../affiliate/wrap").wrap(url, { userId });
+  res.json({ url: w.url, tracked: w.tracked });
 });
 
 module.exports = router;

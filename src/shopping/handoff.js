@@ -10,8 +10,16 @@
  * The app opens the first line's url (in `pkg` when installed, else the
  * browser) and offers the next ones one at a time. The user picks and pays
  * in their own app; nothing is ordered or paid from here.
+ *
+ * OUR TRACKING ON EVERY LINE (2026-12-08): each url goes through
+ * affiliate/wrap.js, so a line at a partner we earn on (Myntra, Flipkart,
+ * BigBasket…) is our tracked link, its click counted for this user. Such a
+ * group's pkg is null: the phone opens the link in the browser, which hands
+ * it to the store's app after the redirect — opening the app by package
+ * would skip our tracking.
  */
 const links = require("./links");
+const { wrap } = require("../affiliate/wrap");
 const { shoppingPrefs, rememberGroceryApp } = require("./prefs");
 
 /**
@@ -19,7 +27,7 @@ const { shoppingPrefs, rememberGroceryApp } = require("./prefs");
  *   action is null while a grocery line has no app (ask once, then call
  *   again with groceryApp). Throws {code:"money_app"|"unknown_app"}.
  */
-async function buildHandoff(userId, lines, { app = null, groceryApp = null, remember = true } = {}) {
+async function buildHandoff(userId, lines, { app = null, groceryApp = null, remember = true, track = true } = {}) {
   const prefs = await shoppingPrefs(userId);
   const p = links.plan(lines, { app, groceryApp, prefs });
   let rememberedGroceryApp = null;
@@ -40,6 +48,9 @@ async function buildHandoff(userId, lines, { app = null, groceryApp = null, reme
   }
 
   const ready = p.groups.length > 0 && p.needsGroceryApp.length === 0;
+  // Only a hand-off that will really open is tracked: a preview (track
+  // false) or one still waiting for the grocery app counts no clicks.
+  if (ready && track) await trackGroups(userId, p.groups);
   return {
     action: ready ? { type: "shop_handoff", groups: p.groups } : null,
     summary: links.summaryOf(p.groups),
@@ -47,6 +58,21 @@ async function buildHandoff(userId, lines, { app = null, groceryApp = null, reme
     needsGroceryApp: p.needsGroceryApp,
     rememberedGroceryApp,
   };
+}
+
+/** Each line's url through our tracking; a group with a tracked line opens in the browser. */
+async function trackGroups(userId, groups) {
+  for (const g of groups) {
+    let tracked = false;
+    for (const item of g.items) {
+      const w = await wrap(item.url, { userId, pkg: g.pkg });
+      if (w.tracked) {
+        item.url = w.url;
+        tracked = true;
+      }
+    }
+    if (tracked) g.pkg = null;
+  }
 }
 
 module.exports = { buildHandoff };
