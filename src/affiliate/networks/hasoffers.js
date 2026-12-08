@@ -2,8 +2,10 @@
  * Networks on the HasOffers-style tracker (vCommission, Involve Asia): an
  * offer id per brand and our affiliate id; the click id rides as aff_sub.
  *   https://<tracker>?offer_id=<offer>&aff_id=<us>&aff_sub=<click>&url=<page>
- * Postback macros: {aff_sub}, {transaction_id} / {conversion_id}, {payout},
- * {sale_amount}, {status}, {offer_name}.
+ * Postback, our names on the left (the purchase's id and our commission
+ * are read under these two names only, cashback/service.js FIXED):
+ *   aff_sub={aff_sub}&transaction_id={transaction_id}&commission={payout}
+ *   &sale_amount={sale_amount}&status={status}&store={offer_name}&currency={currency}
  */
 const { jsonEnv, env } = require("./common");
 
@@ -25,8 +27,6 @@ function hasOffers({ id, name, prefix, tracker, fields }) {
     },
     fields: {
       click: ["aff_sub", "subid"],
-      txn: ["transaction_id", "conversion_id"],
-      commission: ["payout", "payout_local", "commission"],
       sale: ["sale_amount", "sale_amount_local"],
       merchant: ["offer_name", "store"],
       ...fields,

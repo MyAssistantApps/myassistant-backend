@@ -13,14 +13,14 @@ const inrdeals = {
   configured: () => Object.keys(jsonEnv("INRDEALS_LINKS")).length > 0,
   covers: (m) => Boolean(jsonEnv("INRDEALS_LINKS")[m.id]),
   wrap: (m, dest, clickId) => fill(jsonEnv("INRDEALS_LINKS")[m.id], { dest, clickId, urlParam: "url", clickParam: "subid" }),
-  fields: { click: ["subid", "sub_id"], txn: ["transaction_id", "order_id"] },
+  fields: { click: ["subid", "sub_id"] },
   statusWords: {},
 };
 
 /**
  * Impact: IMPACT_LINKS {"brand":"https://brand.sjv.io/c/…"} → ?subId1=<click>&u=<page>.
  * Postback (Event Notifications): subid={SubId1}&transaction_id={ActionId}
- *   &commission={Payout}&status={Status}&store={CampaignName}
+ *   &commission={Payout}&status={Status}&store={CampaignName}&currency={Currency}
  */
 const impact = {
   id: "impact",
@@ -29,8 +29,7 @@ const impact = {
   configured: () => Object.keys(jsonEnv("IMPACT_LINKS")).length > 0,
   covers: (m) => Boolean(jsonEnv("IMPACT_LINKS")[m.id]),
   wrap: (m, dest, clickId) => fill(jsonEnv("IMPACT_LINKS")[m.id], { dest, clickId, urlParam: "u", clickParam: "subId1" }),
-  fields: { click: ["subid", "SubId1", "subId1"], txn: ["transaction_id", "ActionId"], commission: ["commission", "Payout"],
-    status: ["status", "Status", "State"], merchant: ["store", "CampaignName"] },
+  fields: { click: ["subid", "SubId1", "subId1"], status: ["status", "Status", "State"], merchant: ["store", "CampaignName"] },
   statusWords: { pending: ["locked"], confirmed: [], rejected: ["reversed"] },
 };
 
@@ -54,8 +53,7 @@ const awin = {
     u.searchParams.set("ued", dest);
     return u.toString();
   },
-  fields: { click: ["subid", "clickRef", "clickref"], txn: ["transaction_id", "transactionId", "id"],
-    commission: ["commission", "commissionAmount"], sale: ["sale_amount", "transactionAmount", "amount"],
+  fields: { click: ["subid", "clickRef", "clickref"], sale: ["sale_amount", "transactionAmount", "amount"],
     merchant: ["store", "merchantName"] },
   statusWords: {},
 };
