@@ -672,6 +672,8 @@ require("./db")
 
     const server = app.listen(port, () => {
       console.log(`MYASSISTANT backend on :${port} (postgres ready)`);
+      // Purchases a network reported while a postback was lost (affiliate/reconcile).
+      if (process.env.NODE_ENV !== "test") require("./affiliate/reconcile").start();
       // Every voice's sample and opening, made ahead so no tap waits.
       if (require("./services/ai/openai").ready() && process.env.NODE_ENV !== "test") {
         setTimeout(() => require("./ai/liveVoices").warmAll().catch(() => {}), 5000).unref();

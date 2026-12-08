@@ -11,6 +11,11 @@
  *   PUT  /rules/:merchant       { enabled, rateText, sharePct }
  *   POST /import                { network, rows:[{…}] } a network's report,
  *                               row by row, through the same door as a hook
+ *   GET  /stats?days=30         clicks, purchases, commission and cashback
+ *                               per network and per partner, and which
+ *                               networks are set up (names of settings only)
+ *   POST /reconcile             asks every network with a reports API for
+ *                               its recent purchases now (affiliate/reconcile)
  */
 const router = require("express").Router();
 const store = require("./store");
@@ -149,6 +154,62 @@ router.post("/import", wrap(async (req, res) => {
     }
   }
   res.json(result);
+}));
+
+router.get("/stats", wrap(async (req, res) => {
+  const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+  const since = Date.now() - days * 86_400_000;
+  const db = require("../db");
+  await store.migrate();
+  const clicks = await db.query(
+    `SELECT network, merchant, COUNT(*)::int AS clicks, COUNT(*) FILTER (WHERE tracked)::int AS tracked,
+            COUNT(DISTINCT user_id)::int AS users
+       FROM affiliate_clicks WHERE created_at >= $1 GROUP BY network, merchant`, [since]);
+  const txns = await db.query(
+    `SELECT network, merchant, status, COUNT(*)::int AS n,
+            COALESCE(SUM(sale_paise),0)::bigint AS sale, COALESCE(SUM(commission_paise),0)::bigint AS commission,
+            COALESCE(SUM(cashback_paise),0)::bigint AS cashback
+       FROM cashback_txns WHERE created_at >= $1 AND network <> 'sandbox' OR ($2 AND created_at >= $1)
+      GROUP BY network, merchant, status`, [since, req.query.sandbox === "1"]);
+  const rows = new Map();
+  const row = (network, merchant) => {
+    const k = `${network}|${merchant}`;
+    if (!rows.has(k)) {
+      rows.set(k, { network: network || "untracked", merchant, clicks: 0, tracked: 0, users: 0, purchases: 0,
+        salePaise: 0, commissionPaise: 0, cashbackPaise: 0, pendingPaise: 0, confirmedPaise: 0, rejected: 0 });
+    }
+    return rows.get(k);
+  };
+  for (const c of clicks) Object.assign(row(c.network, c.merchant), { clicks: c.clicks, tracked: c.tracked, users: c.users });
+  for (const t of txns) {
+    const r = row(t.network, t.merchant);
+    if (t.status === "rejected") { r.rejected += t.n; continue; }
+    r.purchases += t.n;
+    r.salePaise += Number(t.sale);
+    r.commissionPaise += Number(t.commission);
+    r.cashbackPaise += Number(t.cashback);
+    if (t.status === "confirmed") r.confirmedPaise += Number(t.commission); else r.pendingPaise += Number(t.commission);
+  }
+  const byPartner = [...rows.values()].sort((a, b) => b.commissionPaise - a.commissionPaise || b.clicks - a.clicks);
+  const byNetwork = {};
+  for (const r of byPartner) {
+    const n = byNetwork[r.network] || (byNetwork[r.network] = { network: r.network, clicks: 0, purchases: 0,
+      commissionPaise: 0, cashbackPaise: 0, pendingPaise: 0, confirmedPaise: 0 });
+    for (const k of ["clicks", "purchases", "commissionPaise", "cashbackPaise", "pendingPaise", "confirmedPaise"]) n[k] += r[k];
+  }
+  const networks = require("../affiliate/networks").ADAPTERS.map((a) => ({
+    id: a.id, name: a.name, configured: a.configured(), reportsApi: typeof a.pull === "function",
+    // Which settings are present: names only, never values.
+    settings: a.keys.map((k) => ({ name: k, set: Boolean(String(process.env[k] || "").trim()) })),
+  }));
+  res.json({
+    days, networks, amazonMode: merchants.amazonMode(),
+    byNetwork: Object.values(byNetwork), byPartner,
+  });
+}));
+
+router.post("/reconcile", wrap(async (_req, res) => {
+  res.json({ result: await require("../affiliate/reconcile").runOnce() });
 }));
 
 module.exports = router;

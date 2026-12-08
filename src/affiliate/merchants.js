@@ -99,21 +99,23 @@ function deepLink(m, target) {
 function trackedUrl(m, target, { clickId } = {}) {
   const dest = deepLink(m, target) || m.url;
   m = { ...m, url: dest };
-  if (m.program === "amazon" && process.env.AMAZON_ASSOCIATE_TAG) {
+  // AMAZON (owner, 2026-12-08): AMAZON_MODE=commission adds our Associates
+  // tag (commission only: Amazon forbids cashback, so it never earns any);
+  // off, the default, opens Amazon plainly, even with a tag set.
+  if (m.program === "amazon" && process.env.AMAZON_ASSOCIATE_TAG && amazonMode() === "commission") {
     const u = new URL(m.url);
     u.searchParams.set("tag", process.env.AMAZON_ASSOCIATE_TAG);
     return { url: u.toString(), tracked: true, network: "amazon" };
   }
-  // NEVER AMAZON THROUGH CUELINKS (owner, 2026-12-03): Cuelinks' Amazon
-  // campaign forbids app traffic ("Conversions would get rejected"), so an
-  // Amazon link without our own Associates tag opens plainly, untracked.
-  if (m.program === "network" && process.env.CUELINKS_CID) {
-    const u = new URL("https://linksredirect.com/");
-    u.searchParams.set("cid", process.env.CUELINKS_CID);
-    u.searchParams.set("source", "linkkit");
-    u.searchParams.set("url", m.url);
-    if (clickId) u.searchParams.set(process.env.CUELINKS_SUBID_PARAM || "subid", clickId);
-    return { url: u.toString(), tracked: true, network: "cuelinks" };
+  // NEVER AMAZON THROUGH A NETWORK (owner, 2026-12-03): Cuelinks' Amazon
+  // campaign forbids app traffic, so it is only ever on its own tag.
+  // Every other partner: the first configured network that runs it
+  // (affiliate/networks, routed by AFFILIATE_ROUTES), our click id as
+  // its sub-id.
+  if (m.program === "network") {
+    const net = require("./networks").routeFor(m);
+    const url = net ? net.wrap(m, m.url, clickId) : null;
+    if (url) return { url, tracked: true, network: net.id };
   }
   // A development server with no affiliate account: network partners count
   // as tracked and open plainly, so cashback can be tried end to end.
@@ -121,6 +123,13 @@ function trackedUrl(m, target, { clickId } = {}) {
     return { url: m.url, tracked: true, network: "sandbox" };
   }
   return { url: m.url, tracked: false, network: "" };
+}
+
+/** AMAZON_MODE: "commission" or "off" (the default). */
+function amazonMode() {
+  const v = String(process.env.AMAZON_MODE || "").trim().toLowerCase();
+  if (v === "commission" || v === "off") return v;
+  return "off";
 }
 
 /**
@@ -166,4 +175,4 @@ function catalogue() {
   }));
 }
 
-module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH };
+module.exports = { MERCHANTS, BY_ID, trackedUrl, catalogue, deepLink, searchUrl, SEARCH, amazonMode };

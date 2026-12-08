@@ -107,7 +107,18 @@ const FIELDS = {
   when: ["transaction_date", "conversion_time", "date", "timestamp"],
 };
 
-function fieldNames() {
+function fieldNames(network = "") {
+  // The network's own names (affiliate/networks) are tried first.
+  const own = (require("../affiliate/networks").BY_ID.get(String(network).toLowerCase()) || {}).fields || {};
+  const withOwn = (base) => {
+    const out = { ...base };
+    for (const k of Object.keys(own)) out[k] = [...new Set([...own[k], ...(out[k] || [])])];
+    return out;
+  };
+  return withOwn(baseFieldNames());
+}
+
+function baseFieldNames() {
   try {
     const j = JSON.parse(process.env.CASHBACK_HOOK_FIELDS || "{}");
     const out = { ...FIELDS };
@@ -152,17 +163,22 @@ const STATUS_WORDS = {
   pending: ["pending", "new", "tracked", "open", "processing", "in process", "awaiting validation", "pending approval", "unpaid",
     "validated", "valid", "approved", "success", "successful", ""],
 };
-function statusWords() {
+function statusWords(network = "") {
   const out = { confirmed: [...STATUS_WORDS.confirmed], rejected: [...STATUS_WORDS.rejected], pending: [...STATUS_WORDS.pending] };
+  const own = (require("../affiliate/networks").BY_ID.get(String(network).toLowerCase()) || {}).statusWords || {};
+  // A network's own words come first, so "approved but stalled" is pending
+  // although "approved" alone would be too.
+  for (const k of Object.keys(out)) if (Array.isArray(own[k])) out[k].unshift(...own[k].map((x) => String(x).toLowerCase()));
   try {
     const j = JSON.parse(process.env.CASHBACK_STATUS_WORDS || "{}");
     for (const k of Object.keys(out)) if (Array.isArray(j[k])) out[k].push(...j[k].map((x) => String(x).toLowerCase().trim()));
   } catch (_) { /* the built-in words stand */ }
   return out;
 }
-function readStatus(word) {
+function readStatus(word, network = "") {
   const w = String(word || "").toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-  const words = statusWords();
+  const words = statusWords(network);
+  for (const k of Object.keys(words)) words[k] = words[k].map((x) => x.replace(/[_-]+/g, " "));
   // Rejected is looked up first: when in doubt, nobody is paid.
   for (const status of ["rejected", "pending", "confirmed"]) {
     if (words[status].includes(w)) return { status, known: true };
@@ -181,7 +197,7 @@ function whenOf(v) {
 
 /** The fields of a report, by whatever names the network used. */
 function readReport(network, src) {
-  const f = fieldNames();
+  const f = fieldNames(network);
   return {
     network: String(network || "").toLowerCase(),
     networkTxnId: pick(src, f.txn),
@@ -189,8 +205,8 @@ function readReport(network, src) {
     merchantName: pick(src, f.merchant),
     salePaise: toPaise(pick(src, f.sale)),
     commissionPaise: toPaise(pick(src, f.commission)),
-    status: readStatus(pick(src, f.status)).status,
-    statusWord: readStatus(pick(src, f.status)).known ? "" : pick(src, f.status).slice(0, 40),
+    status: readStatus(pick(src, f.status), network).status,
+    statusWord: readStatus(pick(src, f.status), network).known ? "" : pick(src, f.status).slice(0, 40),
     occurredAt: whenOf(pick(src, f.when)),
   };
 }
@@ -209,7 +225,10 @@ const HAND_ENTERED = ["manual"];
 function networks() {
   const extra = String(process.env.CASHBACK_NETWORKS || "").toLowerCase().split(",")
     .map((x) => x.trim()).filter((x) => /^[a-z0-9_-]{2,24}$/.test(x));
-  const list = ["cuelinks", ...HAND_ENTERED, ...extra];
+  // Every network with an adapter (affiliate/networks) that is set up, and
+  // Cuelinks always (its reports may arrive before its links are switched on).
+  const adapters = require("../affiliate/networks").configured().map((a) => a.id);
+  const list = ["cuelinks", ...adapters, ...HAND_ENTERED, ...extra];
   if (sandboxOn()) list.push("sandbox");
   return [...new Set(list)];
 }
