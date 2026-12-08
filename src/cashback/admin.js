@@ -47,6 +47,7 @@ router.get("/", wrap(async (_req, res) => {
     const b = await store.balance(p.userId);
     p.coveredPaise = b.confirmedPaise - b.paidPaise;
     p.short = p.coveredPaise < p.amountPaise;
+    Object.assign(p, await service.payoutRisk(p));
   }
   res.json({
     settings: {

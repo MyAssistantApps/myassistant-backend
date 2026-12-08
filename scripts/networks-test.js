@@ -263,6 +263,38 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     }
   });
 
+  await test("before paying: a UPI ID another account used and a brand-new account are flagged, never refused", async () => {
+    env({ ...ALL, CASHBACK: "on" });
+    const other = Number((await db.one(
+      `INSERT INTO users (email, name, persona, profession, created_at) VALUES ($1,'Other','personal','',$2) RETURNING id`,
+      [`net2-${tag}@example.test`, Date.now()])).id);
+    const upi = `shared${tag}@okaxis`;
+    await db.run(`INSERT INTO cashback_payouts (user_id, amount_paise, upi_id, status, requested_at) VALUES ($1, 5000, $2, 'paid', $3)`,
+      [other, upi, Date.now()]);
+    const risk = await service.payoutRisk({ userId: uid, upiId: upi.toUpperCase(), amountPaise: 5000 });
+    assert.deepStrictEqual(risk.sharedUpi, [other]);
+    assert.ok(risk.flags.some((f) => /UPI also used by 1 other account/.test(f)));
+    assert.ok(risk.flags.includes("account under 7 days old"));
+    const clean = await service.payoutRisk({ userId: uid, upiId: `solo${tag}@okaxis`, amountPaise: 5000 });
+    assert.deepStrictEqual(clean.sharedUpi, []);
+  });
+
+  await test("the offer-picture allowance counts today's pictures on disk, so a restart does not reset it", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const os = require("os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "img-count-"));
+    process.env.DATA_DIR = dir;
+    delete require.cache[require.resolve("../src/offers/images")];
+    const images = require("../src/offers/images");
+    fs.mkdirSync(images.DIR, { recursive: true });
+    for (const n of ["a", "b", "c"]) fs.writeFileSync(path.join(images.DIR, `${n}.jpg`), "x");
+    const old = path.join(images.DIR, "old.jpg");
+    fs.writeFileSync(old, "x");
+    fs.utimesSync(old, new Date(Date.now() - 3 * 86_400_000), new Date(Date.now() - 3 * 86_400_000));
+    assert.strictEqual(images._countToday(), 3);
+  });
+
   console.log(`\n${passed} passed`);
   await db.pool?.end?.().catch(() => {});
   process.exit(process.exitCode || 0);

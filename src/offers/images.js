@@ -150,12 +150,24 @@ let generate = async (prompt) => {
   });
 };
 
+function countToday() {
+  try {
+    const start = Date.parse(`${today()}T00:00:00Z`);
+    return fs.readdirSync(DIR).filter((f) => f.endsWith(".jpg"))
+      .filter((f) => fs.statSync(path.join(DIR, f)).mtimeMs >= start).length;
+  } catch (_) {
+    return 0;
+  }
+}
+
 async function drain() {
   if (running) return;
   running = true;
   try {
     while (queue.length) {
-      if (day !== today()) { day = today(); madeToday = 0; }
+      // The day's count starts from the pictures already on disk today, so
+      // a restart does not hand out a fresh allowance (readiness review).
+      if (day !== today()) { day = today(); madeToday = countToday(); }
       if (madeToday >= perDay()) { queue.length = 0; queued.clear(); break; }
       const job = queue.shift();
       try {
@@ -197,5 +209,6 @@ module.exports = {
   _setGenerate: (fn) => { generate = fn; stubbed = true; },
   /** Tests: resolves once nothing is queued or being made. */
   _idle: async () => { while (running || queue.length) await new Promise((r) => setTimeout(r, 5)); },
-  _reset: () => { failedAt.clear(); queue.length = 0; queued.clear(); madeToday = 0; },
+  _reset: () => { failedAt.clear(); queue.length = 0; queued.clear(); madeToday = 0; day = ""; },
+  _countToday: countToday,
 };
