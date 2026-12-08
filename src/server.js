@@ -319,6 +319,16 @@ app.use("/calls", appAuth, ...paidUploadLimit, require("./routes/calls").router)
 app.use("/contacts", appAuth, require("./routes/contacts"));
 
 // Privacy dashboard (F2): full data export + permanent account deletion.
+// THE PUBLIC LEGAL PAGES AT THEIR SHORT ADDRESSES, NO SIGN-IN (2026-12-08:
+// an affiliate network's reviewer opened /privacy and got 401). GET /privacy
+// itself is the policy; everything under it (/privacy/export, /privacy/prefs,
+// DELETE /privacy/account) stays the signed-in app's own API below.
+{
+  const legalPages = require("./routes/legal").pages;
+  app.get("/privacy", legalPages.privacy);
+  app.get("/terms", legalPages.terms);
+  app.get(["/affiliate-disclosure", "/disclosure"], legalPages.disclosure);
+}
 app.use("/privacy", appAuth, require("./routes/privacy"));
 
 // Google account link: Gmail + Calendar (read-only).

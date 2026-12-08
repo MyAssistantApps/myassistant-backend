@@ -5,6 +5,12 @@
  *   GET /legal/delete-account   How to delete an account and its data,
  *                        with or without the app (the "account deletion
  *                        URL" Google Play's Data safety form asks for)
+ *   GET /legal/affiliate-disclosure   How we earn from store links
+ *
+ * The same pages answer at /privacy, /terms and /affiliate-disclosure
+ * (server.js), the addresses an affiliate network's reviewer types
+ * (2026-12-08: /privacy answered 401, because that path is also the
+ * signed-in app's data export and deletion API).
  *
  * Content is tailored to what the app ACTUALLY collects (voice, contacts,
  * location, documents, screen-time, finance ledger) and the rights the
@@ -53,7 +59,7 @@ function shell(title, body) {
   <div class="brand">${ENTITY}</div>
   <h1>${title}</h1>
   <div class="meta">Effective: ${EFFECTIVE} · Contact: <a href="mailto:${CONTACT}">${CONTACT}</a></div>
-  <nav class="tabs"><a href="/legal/privacy">Privacy Policy</a><a href="/legal/terms">Terms &amp; Conditions</a><a href="/legal/delete-account">Delete Your Account</a></nav>
+  <nav class="tabs"><a href="/legal/privacy">Privacy Policy</a><a href="/legal/terms">Terms &amp; Conditions</a><a href="/legal/affiliate-disclosure">Affiliate Disclosure</a><a href="/legal/delete-account">Delete Your Account</a></nav>
 </header>
 ${body}
 <footer>© ${new Date().getFullYear()} ${COMPANY}. ${ENTITY} is a product of ${COMPANY}. Questions or requests: <a href="mailto:${CONTACT}">${CONTACT}</a>.</footer>
@@ -193,22 +199,74 @@ const TERMS = `
 <p>Questions and grievances: <a href="mailto:${CONTACT}">${CONTACT}</a>. Grievances are acknowledged within 48 hours and resolved within 30 days, per applicable Indian IT rules.</p>
 `;
 
-router.get("/privacy", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
+const CSP = "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;";
+
+function privacyPage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
   // The first line of §2a follows the server's default for people who
   // have not chosen yet (users/helpImprove.js).
   const on = require("../users/helpImprove").policy() === "on";
   res.send(shell("Privacy Policy", PRIVACY.replace("{{HELP_DEFAULT}}", on
     ? "This setting is on unless you turn it off."
     : "This setting is off unless you turn it on.")));
-});
+}
 
-router.get("/terms", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
+function termsPage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
   res.send(shell("Terms & Conditions", TERMS));
-});
+}
+
+// HOW WE EARN FROM STORE LINKS (2026-12-08): the page affiliate networks
+// ask for when they review an application. It says only what the server
+// does: affiliate/merchants.js (who we earn on), cashback/service.js (who
+// gets the commission) and offers/ (what is used to choose an offer). The
+// Amazon sentence appears only while Amazon links carry our tag.
+function disclosure() {
+  const amazon = require("../affiliate/merchants").amazonMode() === "commission";
+  const cashback = require("../cashback/service");
+  const share = cashback.sharePct();
+  return `
+<p>${ENTITY} helps you find and open shops, travel sites and other services. Some of those links are affiliate links. This page explains what that means.</p>
+
+<h2>1. We may earn a commission</h2>
+<p>When you open a partner store from ${ENTITY} and buy something there, the store or its affiliate network may pay us a commission. It does not change the price you pay. The page where you choose a store says this before you leave the app, and offers shown under Offers &amp; Savings are called Partner Offers.</p>
+${amazon ? "<p>As an Amazon Associate, we earn from qualifying purchases.</p>" : ""}
+
+<h2>2. Networks we work with</h2>
+<p>Links may be tracked through affiliate networks such as Cuelinks, Admitad, vCommission, Involve Asia, INRDeals, Impact and Awin, or through a store's own partner programme. A store appears in the app whether or not it pays us; where we earn nothing, its link is an ordinary link.</p>
+
+<h2>3. What the store and the network learn</h2>
+<ul>
+<li>That the visit came from ${ENTITY}, and an anonymous click reference, so that a purchase can be reported back to us.</li>
+<li>They do not receive your name, phone number, email address or the interests we hold about you.</li>
+<li>Links to medicines, health and insurance partners are never opened on a search through an affiliate network.</li>
+<li>Once you are on a store's site or app, what you search for and buy there is between you and the store, under its own privacy policy.</li>
+</ul>
+
+<h2>4. Cashback</h2>
+<p>${cashback.on()
+    ? `Where cashback is shown for a store, ${share === 100 ? "the whole" : `${share}% of the`} commission we receive on your purchase is credited to you once the store confirms it. The store decides whether a purchase qualifies, and returned or cancelled orders do not.`
+    : "Cashback is not offered at present. If it is introduced, the app will show the rate for each store before you buy."} Amazon purchases never earn cashback.</p>
+
+<h2>5. How offers are chosen</h2>
+<p>Suggestions on your home screen start from the gender on your profile. Personalised Offers, which uses what you are shopping for and the dates you asked the assistant to remember, works only while its switch under Offers &amp; Savings is on, and you can turn it off at any time; the details are in the <a href="/legal/privacy">Privacy Policy</a>, section 2c. We never choose offers from health, religion, money or family details. A store paying us does not change the assistant's answers to your questions.</p>
+
+<h2>6. Sponsored listings</h2>
+<p>Paid placements in "Professionals near you" are marked <strong>Sponsored</strong>.</p>
+
+<h2>7. Prices and responsibility</h2>
+<p>Prices, offers and stock are set by each store and can change. The store is responsible for what it sells, for delivery and for returns.</p>
+`;
+}
+
+function disclosurePage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
+  res.send(shell("Affiliate Disclosure", disclosure()));
+}
+
+router.get("/privacy", privacyPage);
+router.get("/terms", termsPage);
+router.get("/affiliate-disclosure", disclosurePage);
 
 // What a person sees who wants their account gone and may no longer have
 // the app (2026-11-25). Google Play requires this page to be public; it
@@ -250,11 +308,12 @@ const DELETE_ACCOUNT = `
 `;
 
 router.get("/delete-account", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
+  res.setHeader("Content-Security-Policy", CSP);
   res.send(shell("Delete Your Account", DELETE_ACCOUNT));
 });
 
 router.get("/", (_req, res) => res.redirect("/legal/privacy"));
 
 module.exports = router;
+module.exports.pages = { privacy: privacyPage, terms: termsPage, disclosure: disclosurePage };
+
