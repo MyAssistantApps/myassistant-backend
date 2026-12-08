@@ -432,7 +432,8 @@ async function test(name, fn) {
       { name: "Milk", category: "dairy_eggs" }]);
     const list = await store.interests(u);
     assert.deepStrictEqual(list.map((x) => x.detail), ["Bluetooth Speaker", "Running Shoes"]);
-    const offers = (await engine.forUser(u)).offers;
+    // (The card that asks for the gender leads the row; the picks follow.)
+    const offers = (await engine.forUser(u)).offers.filter((x) => !x.action);
     assert.strictEqual(offers[0].title, "Bluetooth Speaker");
     assert.strictEqual(offers[1].reason, "You mentioned this");
     assert.ok(offers.filter((x) => !x.action).every((x) => x.target.startsWith("https://")), "each opens a search for its item");
@@ -449,14 +450,14 @@ async function test(name, fn) {
     assert.strictEqual(ac(), 1);
     assert.match(made[0], /product photograph of 1\.5 ton ac, the product alone/);
     assert.match(made[0], /no people/);
-    const o = (await engine.forUser(u)).offers[0];
+    const o = (await engine.forUser(u)).offers.find((x) => !x.action);
     assert.match(o.image, /^\/offer-img\/[a-f0-9]{24}\.jpg$/, "the address is a hash, nothing readable");
     // A second user wanting the same thing reuses it.
     const v = await mkUser("photo2"); await store.setConsent(v, true, { source: "offers_screen" });
     await learn.fromTurn(v, "I'm looking for a 1.5 ton AC");
     await images._idle();
     assert.strictEqual(ac(), 1, "made once for everyone");
-    assert.strictEqual((await engine.forUser(v)).offers[0].image, o.image);
+    assert.strictEqual((await engine.forUser(v)).offers.find((x) => !x.action).image, o.image);
 
     const app = express();
     app.use("/offer-img", images.router());
@@ -583,7 +584,9 @@ async function test(name, fn) {
       assert.deepStrictEqual(Object.keys(r.j.notice.optIn).sort(), ["body", "button", "title"]);
       assert.strictEqual(r.j.guide, undefined, "no guide: personal things only");
       assert.strictEqual(r.j.offers.length, engine.MIN_CARDS, "the card that asks, then fashion picks, from the first open");
-      assert.strictEqual(r.j.offers[0].action, "opt_in");
+      // An account with no gender is asked for it first, then for the yes.
+      assert.deepStrictEqual(r.j.offers.slice(0, 2).map((o) => o.action), ["set_gender", "opt_in"]);
+      assert.strictEqual(r.j.offers[0].title, "Set Who You Shop For");
       assert.deepStrictEqual(r.j.interests, []);
       // Nothing can be added while it is off.
       r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
@@ -596,6 +599,7 @@ async function test(name, fn) {
       r = await call("GET", "/");
       assert.deepStrictEqual([r.j.consent.personal, r.j.consent.byDefault], [true, false]);
       assert.ok(!r.j.offers.some((o) => o.action === "opt_in"));
+      assert.strictEqual(r.j.offers[0].action, "set_gender", "still asked for the gender, first, with Personalised Offers on");
       r = await call("POST", "/interests", { topic: "travel", detail: "Goa" });
       assert.strictEqual(r.status, 200);
       const id = r.j.interest.id;

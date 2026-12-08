@@ -283,6 +283,30 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
     out.push(o);
   };
 
+  // WHO ARE YOU SHOPPING FOR? FIRST IN THE ROW (laptop review of live build
+  // 266, 2026-12-08: an account with no gender saw twelve neutral picks and
+  // nothing that asked). Not known yet, or "other": the card that asks for
+  // it leads For You and See All, in words that say what it is.
+  if (g === "u") {
+    push(card(null, {
+      key: "profile:gender", action: "set_gender",
+      title: "Set Who You Shop For", body: "Choose Male or Female and the picks will suit you.",
+      reason: "Tap to choose",
+    }));
+  }
+
+  // NEVER ASKED YET: one card that turns Personalised Offers on with a tap
+  // (review, 2026-12-08: it is off until the person says yes). Not shown
+  // again once they have decided either way; the switch stays under
+  // Offers & Savings.
+  if (!personal && state.byDefault && uid > 0) {
+    push(card(null, {
+      key: "consent:personal", action: "opt_in",
+      title: "Offers Chosen for You", body: "Turn on Personalised Offers to see picks based on what you are shopping for.",
+      reason: "Off until you turn it on",
+    }));
+  }
+
   if (personal) {
     for (const d of await upcomingDates(uid, { now, tzOffsetMin })) {
       const m = merchants.BY_ID.get(GIFT_STORES[out.length % GIFT_STORES.length]);
@@ -316,26 +340,6 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
         words: who.words || "", cb,
       }));
     }
-  }
-
-  // NEVER ASKED YET: one card that turns Personalised Offers on with a tap
-  // (review, 2026-12-08: it is off until the person says yes). Not shown
-  // again once they have decided either way; the switch stays under
-  // Offers & Savings.
-  if (!personal && state.byDefault && uid > 0) {
-    push(card(null, {
-      key: "consent:personal", action: "opt_in",
-      title: "Offers Chosen for You", body: "Turn on Personalised Offers to see picks based on what you are shopping for.",
-      reason: "Off until you turn it on",
-    }));
-  }
-
-  // Not known yet: one card asking for it, so the picks can suit them.
-  if (g === "u") {
-    push(card(null, {
-      key: "profile:gender", action: "set_gender",
-      title: "Picks for You", body: "", reason: "Tell us who to shop for",
-    }));
   }
 
   // Fashion first, until their own interests fill the row; only picks
