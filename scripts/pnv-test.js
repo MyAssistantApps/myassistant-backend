@@ -143,10 +143,10 @@ async function atest(name, fn) {
   console.log("pnv: the routes");
 
   await atest("GET /phone/methods says what the screen may offer", async () => {
-    assert.deepStrictEqual((await call(A.id, "GET", "/methods")).body, { sim: true, call: false, channel: "", channels: [], typed: false });
+    assert.deepStrictEqual((await call(A.id, "GET", "/methods")).body, { sim: true, call: false, channel: "", channels: [], typed: false, skip: true });
     process.env.ALLOW_DEV_PHONE_VERIFY = "true";
     try {
-      assert.deepStrictEqual((await call(A.id, "GET", "/methods")).body, { sim: true, call: false, channel: "", channels: [], typed: true });
+      assert.deepStrictEqual((await call(A.id, "GET", "/methods")).body, { sim: true, call: false, channel: "", channels: [], typed: true, skip: true });
     } finally {
       delete process.env.ALLOW_DEV_PHONE_VERIFY;
     }
@@ -234,7 +234,21 @@ async function atest(name, fn) {
     }
   });
 
-  await atest("skipping the number step is remembered on the account, only while testing", async () => {
+  await atest("the number step is optional by default (owner, 2026-12-08): Not Now is remembered", async () => {
+    const C = await db.createUser({ email: `skipopt-${tail}@example.test`, name: "Skip" });
+    try {
+      const m = await call(C.id, "GET", "/methods");
+      assert.strictEqual(m.body.skip, true);
+      const r = await call(C.id, "POST", "/skip", {});
+      assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+      assert.deepStrictEqual([r.body.user.phoneSkipped, r.body.user.phoneVerified], [true, false], "no number is claimed");
+    } finally {
+      await db.run("DELETE FROM users WHERE id = $1", [C.id]).catch(() => {});
+    }
+  });
+
+  process.env.PHONE_STEP = "required";
+  await atest("skipping the number step is remembered on the account, only while testing (PHONE_STEP=required)", async () => {
     const C = await db.createUser({ email: `skip-${tail}@example.test`, name: "Skip" });
     try {
       assert.strictEqual((await call(C.id, "POST", "/skip", {})).status, 403, "refused with the switch off");
@@ -254,6 +268,7 @@ async function atest(name, fn) {
       await db.run("DELETE FROM users WHERE id = $1", [C.id]).catch(() => {});
     }
   });
+  delete process.env.PHONE_STEP;
 
   await atest("no route in the app's phone verification talks about a code any more", () => {
     const src = require("fs").readFileSync(require.resolve("../src/routes/phone"), "utf8");

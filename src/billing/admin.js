@@ -26,6 +26,47 @@ router.get("/", wrap(async (_req, res) => {
   res.json({ mode, canSell: service.canSell(), prices, plans, packs, totals, funnel, growth: grow });
 }));
 
+/**
+ * WHAT A CREDIT REALLY COSTS (owner, 2026-12-08): per UTC day, the credits
+ * the wallet counted beside what ai_spend metered, so the ₹0.0285 a credit
+ * figure can be corrected; and today's free pool (billing/pool.js).
+ */
+router.get("/economics", wrap(async (req, res) => {
+  const days = Math.min(60, Math.max(1, Number(req.query.days) || 14));
+  const db = require("../db");
+  const pool = require("./pool");
+  const usdInr = pool.cfg().usdInr;
+  const since = Date.now() - (Date.now() % 86_400_000) - (days - 1) * 86_400_000;
+  await require("../ops/spend").migrate(db.run);
+  const [credits, cost] = await Promise.all([
+    db.query(`SELECT (to_timestamp(at / 1000) AT TIME ZONE 'UTC')::date::text AS day, -SUM(credits)::bigint AS credits
+                FROM wallet_ledger WHERE kind = 'spend' AND at >= $1 GROUP BY 1`, [since]),
+    db.query(`SELECT (to_timestamp(at / 1000) AT TIME ZONE 'UTC')::date::text AS day, SUM(cost_usd)::float AS usd,
+                     SUM(cost_usd) FILTER (WHERE user_id IS NOT NULL)::float AS user_usd
+                FROM ai_spend WHERE at >= $1 GROUP BY 1`, [since]),
+  ]);
+  const byDay = new Map();
+  for (const r of credits) byDay.set(r.day, { day: r.day, credits: Number(r.credits), costInr: 0, userCostInr: 0 });
+  for (const r of cost) {
+    const d = byDay.get(r.day) || { day: r.day, credits: 0, costInr: 0, userCostInr: 0 };
+    d.costInr = Math.round((Number(r.usd) || 0) * usdInr * 100) / 100;
+    d.userCostInr = Math.round((Number(r.user_usd) || 0) * usdInr * 100) / 100;
+    byDay.set(r.day, d);
+  }
+  const rows = [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).map((d) => ({
+    ...d,
+    // What a credit really cost that day (users' AI cost only), in rupees.
+    inrPerCredit: d.credits > 0 ? Math.round((d.userCostInr / d.credits) * 10000) / 10000 : null,
+  }));
+  const tot = rows.reduce((a, d) => ({ credits: a.credits + d.credits, cost: a.cost + d.userCostInr }), { credits: 0, cost: 0 });
+  res.json({
+    days, usdInr, assumedInrPerCredit: 0.0285,
+    measuredInrPerCredit: tot.credits > 0 ? Math.round((tot.cost / tot.credits) * 10000) / 10000 : null,
+    rows,
+    pool: await pool.today(),
+  });
+}));
+
 router.post("/mode", wrap(async (req, res) => {
   const mode = String(req.body?.mode || "");
   if (!service.MODES.has(mode)) return res.status(400).json({ error: "mode must be off, observe or enforce" });

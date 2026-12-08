@@ -3061,7 +3061,7 @@ async function viewCashback() {
 
 async function viewWallet() {
   shell("#/wallet", loading());
-  const d = await api("/wallet");
+  const [d, ec] = await Promise.all([api("/wallet"), api("/wallet/economics?days=14").catch(() => null)]);
   const again = () => viewWallet().catch((e) => toast(e.message, true));
   const send = async (path, method, body, done) => {
     try { await api(path, { method, body }); toast(done); again(); } catch (e) { toast(e.message, true); }
@@ -3106,6 +3106,19 @@ async function viewWallet() {
   const t = d.totals;
   shell("#/wallet", h("div", {},
     pageHead("Wallet & Credits", "Credits users spend on replies, voice, pictures and calls; plans and packs they buy.", grant),
+    ec ? h("div", { class: "card table-card", style: "margin-bottom:16px;" },
+      h("div", { style: "padding:14px 16px 0; font-weight:600;" },
+        `Free pool today: ₹${ec.pool.usedInr} used of ₹${ec.pool.capInr} (₹${ec.pool.leftInr} left, ${ec.pool.freeUsersToday} free users). ` +
+        `Cap = max(₹${ec.pool.floorInr}, ${Math.round(ec.pool.share * 100)}% × ₹${ec.pool.revenue30.netInr} net revenue in 30 days ÷ 30). ` +
+        `A credit is assumed to cost ₹${ec.assumedInrPerCredit}; measured: ${ec.measuredInrPerCredit == null ? "no data yet" : "₹" + ec.measuredInrPerCredit}.`),
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Day (UTC)"), h("th", {}, "Credits counted"), h("th", {}, "Users' AI cost"),
+          h("th", {}, "All AI cost"), h("th", {}, "₹ per credit"))),
+        h("tbody", {}, ec.rows.length ? ec.rows.map((r) => h("tr", {},
+          h("td", {}, r.day), h("td", { class: "num" }, r.credits.toLocaleString("en-IN")),
+          h("td", { class: "num" }, "₹" + r.userCostInr), h("td", { class: "num" }, "₹" + r.costInr),
+          h("td", { class: "num" }, r.inrPerCredit == null ? "–" : "₹" + r.inrPerCredit)))
+          : empty(5, "No spending recorded yet.")))) : null,
     d.canSell ? null : h("div", { class: "notice warn" }, icon("alert"),
       h("div", {}, h("b", {}, "Recharges are not on sale yet. "), "Add the Razorpay key, secret and webhook secret to the server to sell plans and packs on the website build.")),
     h("div", { class: "card", style: "margin-bottom:16px;" },

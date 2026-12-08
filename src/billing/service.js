@@ -37,16 +37,17 @@ const DEFAULTS = {
     call_minute: 250,        // an AI phone call placed for the user
   },
   plans: [
-    // 50 a day (owner, 2026-12-02): at 100 a free account could cost about
-    // Rs 85 a month. New accounts also get welcome credits (growth.js).
-    { id: "free", name: "Free", pricePaise: 0, credits: 0, freeDaily: 50, liveVoice: false,
-      blurb: "50 credits a day. Standard voice." },
-    { id: "plus", name: "Plus", pricePaise: 19900, credits: 1500, freeDaily: 100, liveVoice: true,
-      blurb: "1,500 credits a month, live voice." },
-    { id: "pro", name: "Pro", pricePaise: 49900, credits: 5000, freeDaily: 100, liveVoice: true,
-      blurb: "5,000 credits a month, live voice." },
-    { id: "professional", name: "Professional", pricePaise: 149900, credits: 15000, freeDaily: 100, liveVoice: true,
-      blurb: "15,000 credits a month for a clinic or office, with reminder calls." },
+    // ALLOWANCES (owner, 2026-12-08; prices unchanged): free 30 a day;
+    // Plus 2,000 + 20 a day; Pro 5,500 + 30 a day; Professional 17,000 +
+    // 50 a day. Live voice, pictures and AI phone calls are paid-only.
+    { id: "free", name: "Free", pricePaise: 0, credits: 0, freeDaily: 30, liveVoice: false,
+      blurb: "30 credits a day. Standard voice." },
+    { id: "plus", name: "Plus", pricePaise: 19900, credits: 2000, freeDaily: 20, liveVoice: true,
+      blurb: "2,000 credits a month plus 20 a day. Live voice, pictures and AI phone calls." },
+    { id: "pro", name: "Pro", pricePaise: 49900, credits: 5500, freeDaily: 30, liveVoice: true,
+      blurb: "5,500 credits a month plus 30 a day. Live voice, pictures and AI phone calls." },
+    { id: "professional", name: "Professional", pricePaise: 149900, credits: 17000, freeDaily: 50, liveVoice: true,
+      blurb: "17,000 credits a month plus 50 a day, for a clinic or office, with reminder calls." },
   ],
   packs: [
     { id: "pack_1000", credits: 1000, pricePaise: 9900 },
@@ -127,6 +128,18 @@ async function chargeAction(userId, action, units = 1) {
   return charge(userId, Math.ceil(each * units), units === 1 ? label : `${label}, ${units} min`);
 }
 
+/**
+ * A paying account: a paid plan that has not ended (the trial included), or
+ * credits left from a pack the user bought. Gift credits (welcome, invite,
+ * streak) sit in the same pot, so a pack counts only after a paid order.
+ */
+async function isPaid(userId, b) {
+  if (Number(b.plan.pricePaise) > 0) return true;
+  if (!(b.pack > 0)) return false;
+  return Boolean(await require("../db").one(
+    "SELECT 1 FROM wallet_orders WHERE user_id = $1 AND status = 'paid' LIMIT 1", [Number(userId)]));
+}
+
 async function balance(userId) {
   const w = await store.get(userId);
   const plan = await planOf(w.plan);
@@ -152,6 +165,14 @@ async function allowed(userId, action) {
       return { ok: false, code: "credits", message: "You are out of credits for live voice. Standard voice is used instead; add credits in Wallet." };
     }
     return { ok: true };
+  }
+  // PAID PLANS ONLY (owner, 2026-12-08): pictures and AI phone calls, as
+  // live voice above. A plan counts while it lasts (the trial included);
+  // credits bought as a pack count too.
+  if ((action === "image" || action === "call") && !(await isPaid(userId, b))) {
+    return { ok: false, code: "plan", message: action === "image"
+      ? "Pictures are part of the paid plans. Upgrade in Wallet to create them."
+      : "AI phone calls are part of the paid plans. Upgrade in Wallet to have your assistant call for you." };
   }
   const need = { turn: 1, search: p.web_search, image: p.image, call: p.call_minute }[action] ?? 1;
   if (b.total < need) {
@@ -331,6 +352,6 @@ async function grant(userId, { plan, credits, days, note }) {
 
 module.exports = {
   usesDeviceVoice, freeVoiceMode,
-  DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
+  DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance, isPaid,
   summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
 };
