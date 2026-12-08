@@ -134,6 +134,7 @@ async function test(name, fn) {
   };
 
   const a = await mkUser("asha");
+  await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [a]);
 
   await test("Personalised Offers is on by default", async () => {
     const c = await store.consent(a);
@@ -142,31 +143,123 @@ async function test(name, fn) {
     assert.strictEqual(await store.allowed(a), true);
   });
 
-  await test("nothing known yet: fashion for the user's gender fills the row", async () => {
+  await test("nothing known yet: fashion for the user's gender fills the row, in a new order each day", async () => {
     const z = await mkUser("zero");
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [z]);
-    let r = await engine.forUser(z);
+    const now = Date.UTC(2026, 11, 8, 6, 0);
+    const dayNo = Math.floor((now + 330 * 60_000) / 86_400_000);
+    let r = await engine.forUser(z, { now });
     assert.strictEqual(r.offers.length, engine.MIN_CARDS);
-    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Dresses", "Heels", "Makeup"]);
+    assert.deepStrictEqual(r.offers.map((o) => o.title),
+      engine.startersFor("f", dayNo).slice(0, engine.MIN_CARDS).map((i) => i.t));
     assert.ok(r.offers.every((o) => o.label === "Partner Offer" && o.target.startsWith("https://")), "each opens a tracked search");
-    assert.deepStrictEqual([...new Set(r.offers.map((o) => o.topic))].sort(), ["beauty", "electronics", "fashion"],
-      "clothes, shoes, beauty and gadgets, not only dresses");
+    assert.ok(new Set(r.offers.map((o) => o.topic)).size >= 3, "clothes, shoes, beauty and gadgets, not only dresses");
+    // Tomorrow the row starts elsewhere.
+    const next = await engine.forUser(z, { now: now + 86_400_000 });
+    assert.notStrictEqual(next.offers[0].title, r.offers[0].title, "rotates daily");
     // Each card offers several partner stores, each a search for the item.
+    // A day on which the women's picks start at Handbags.
+    const idx = engine.STARTER_ITEMS.filter((i) => i.g === "f").findIndex((i) => i.t === "Handbags");
+    r = await engine.forUser(z, { now: (idx + 16 * 1300) * 86_400_000 });
     const handbags = r.offers.find((o) => o.title === "Handbags");
+    assert.ok(handbags, "handbags in the row");
     assert.ok(handbags.stores.length >= 3, "several stores to choose from");
     assert.ok(handbags.stores.every((x) => x.target.startsWith("https://") && x.name), "each opens a search");
     assert.ok(handbags.stores.some((x) => x.id === "ajio") && handbags.stores.some((x) => x.id === "flipkart"));
     assert.strictEqual(new Set(handbags.stores.map((x) => x.id)).size, handbags.stores.length, "no store twice");
     assert.strictEqual(handbags.query, "handbags for women");
-    await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [z]);
-    r = await engine.forUser(z);
-    assert.deepStrictEqual(r.offers.slice(0, 3).map((o) => o.title), ["Shirts", "Sneakers", "Smartphones"]);
     // Their own interests come first and push the fashion picks out.
+    await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [z]);
+    const before = (await engine.forUser(z, { now })).offers;
     await store.addInterest(z, { topic: "electronics", detail: "Laptop" });
-    r = await engine.forUser(z);
+    r = await engine.forUser(z, { now });
     assert.strictEqual(r.offers[0].title, "Laptop");
     assert.strictEqual(r.offers.length, engine.MIN_CARDS);
-    assert.ok(!r.offers.some((o) => o.title === "Sunglasses"), "the last pick made room");
+    assert.ok(!r.offers.some((o) => o.key === before[before.length - 1].key), "the last pick made room");
+  });
+
+  await test("every starter is tagged men's, women's or for anyone, and each list is rich", () => {
+    assert.ok(engine.STARTER_ITEMS.every((i) => ["m", "f", "u"].includes(i.g)));
+    const gender = require("../src/offers/gender");
+    for (const i of engine.STARTER_ITEMS) {
+      // The words and the photo say the same thing as the tag.
+      if (i.g !== "u") {
+        assert.strictEqual(gender.ofText(i.w), i.g, `${i.t}: ${i.w}`);
+        assert.strictEqual(gender.ofText(i.p), i.g, `${i.t}: ${i.p}`);
+      } else {
+        assert.strictEqual(gender.ofText(`${i.w} ${i.p}`), "u", `${i.t} is for anyone`);
+      }
+    }
+    assert.ok(engine.startersFor("m").length >= 20 && engine.startersFor("f").length >= 20);
+  });
+
+  await test("a man never sees a women's pick, a woman never a men's, on any path; unset sees only unisex", async () => {
+    const gender = require("../src/offers/gender");
+    const images = require("../src/offers/images");
+    const tools = new Map();
+    require("../src/offers/tools").registerOfferTools({ register: (t) => tools.set(t.name, t) });
+    const womens = /\b(women|woman|ladies|dress|dresses|heels?|sarees?|kurtis?|handbags?|makeup|earrings?|lipsticks?)\b/i;
+    const mens = /\b(men|man's|men's|beard|trimmers?|kurtas?)\b/i;
+    const check = async (uid, who, bad, label) => {
+      for (const consentOn of [true, false]) {
+        await store.setConsent(uid, consentOn);
+        if (consentOn) {
+          // Interests of every kind, the other gender's included.
+          for (const [topic, detail] of [["fashion", "Heels"], ["beauty", "Makeup Kit"], ["beauty", "Beard Trimmer"],
+            ["fashion", "Kurtas"], ["fashion", "Running Shoes"], ["home", "Air Fryer"]]) {
+            await store.addInterest(uid, { topic, detail }).catch(() => {});
+          }
+        }
+        await images._idle();
+        made.length = 0;
+        const { offers } = await engine.forUser(uid, { limit: 30 });
+        await images._idle();
+        const tool = await tools.get("my_offers").execute({}, { userId: uid });
+        const daily = await engine.dailyOffer(uid);
+        const all = [...offers, ...((tool.data && tool.data.offers) || []), ...(daily ? [daily] : [])];
+        assert.ok(all.length >= engine.MIN_CARDS - 1, `${label}: a full row`);
+        for (const o of all.filter((x) => !x.action && !x.key.startsWith("store:"))) {
+          const text = `${o.title} ${o.query} ${o.stores.map((x) => x.target).join(" ")}`;
+          assert.ok(gender.fits(who, o.gender), `${label} (consent ${consentOn}): ${o.title} is tagged ${o.gender}`);
+          assert.ok(!bad.test(text), `${label} (consent ${consentOn}): ${o.title} / ${o.query}`);
+        }
+        for (const prompt of made) assert.ok(!bad.test(prompt), `${label}: photo "${prompt}"`);
+        if (who === "u") {
+          assert.ok(offers.every((o) => o.action || o.gender === "u"), "unset: unisex only");
+          assert.strictEqual(offers.filter((o) => o.action === "set_gender").length, 1, "unset: one card asks for it");
+        } else {
+          assert.ok(!offers.some((o) => o.action), `${label}: no question once it is set`);
+          assert.ok(offers.some((o) => o.gender === who), `${label}: picks for them, not only unisex`);
+        }
+      }
+    };
+    const m = await mkUser("man");
+    await db.run("UPDATE users SET gender = 'male' WHERE id = $1", [m]);
+    await check(m, "m", womens, "male");
+    const f = await mkUser("woman");
+    await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [f]);
+    await check(f, "f", mens, "female");
+    const u = await mkUser("unset");
+    await check(u, "u", new RegExp(`${womens.source}|${mens.source}`, "i"), "unset");
+    const o = await mkUser("other");
+    await db.run("UPDATE users SET gender = 'other' WHERE id = $1", [o]);
+    await check(o, "u", new RegExp(`${womens.source}|${mens.source}`, "i"), "other");
+    // A man's running shoes are searched and pictured as men's.
+    await store.setConsent(m, true);
+    await store.addInterest(m, { topic: "fashion", detail: "Running Shoes" }).catch(() => {});
+    const shoes = (await engine.forUser(m, { limit: 30 })).offers.find((x) => x.title === "Running Shoes");
+    assert.strictEqual(shoes.query, "running shoes for men");
+    assert.strictEqual(shoes.gender, "m");
+  });
+
+  await test("photos: men's and women's pictures have keys of their own and say who they are for", () => {
+    const images = require("../src/offers/images");
+    const k = (g) => images.keyOf("a pair of sneakers", "fashion", g);
+    assert.strictEqual(new Set([k("m"), k("f"), k("u")]).size, 3);
+    assert.strictEqual(k("u"), images.keyOf("a pair of sneakers", "fashion"), "unisex keeps its picture");
+    assert.match(images.promptFor("sneakers", "fashion", "m"), /men's product/);
+    assert.doesNotMatch(images.promptFor("sneakers", "fashion", "m"), /women's product/);
+    assert.match(images.promptFor("sneakers", "fashion", "f"), /women's product/);
   });
 
   await test("turned off: nothing is learned or shown, and the choice is recorded", async () => {
@@ -178,8 +271,9 @@ async function test(name, fn) {
     await person(o, "Ravi", "other", ...inDays(2));
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [o]);
     const offOffers = (await engine.forUser(o)).offers;
-    assert.ok(offOffers.every((x) => !x.personal && x.key.startsWith("starter:any:")),
-      "off: no birthdays, no interests, not even gender");
+    assert.ok(offOffers.every((x) => !x.personal && x.key.startsWith("starter:")),
+      "off: no birthdays, no interests");
+    assert.ok(offOffers.every((x) => x.gender !== "m"), "the profile's gender still applies: it is not an interest");
     assert.strictEqual(await engine.dailyOffer(o), null);
     const ev = await db.one(`SELECT * FROM consent_events WHERE user_id = $1 AND kind = 'personal_offers' ORDER BY id DESC`, [o]);
     assert.strictEqual(Number(ev.value), 0);
@@ -245,7 +339,7 @@ async function test(name, fn) {
     const offers = (await engine.forUser(u)).offers;
     assert.strictEqual(offers[0].title, "Bluetooth Speaker");
     assert.strictEqual(offers[1].reason, "You mentioned this");
-    assert.ok(offers.every((x) => x.target.startsWith("https://")), "each opens a search for its item");
+    assert.ok(offers.filter((x) => !x.action).every((x) => x.target.startsWith("https://")), "each opens a search for its item");
   });
 
   await test("each card gets a photo of its item: made once in the background, shared, served without sign-in", async () => {

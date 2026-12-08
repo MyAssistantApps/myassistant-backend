@@ -18,6 +18,7 @@
 const merchants = require("../affiliate/merchants");
 const store = require("./store");
 const images = require("./images");
+const gender = require("./gender");
 
 const LABEL = "Partner Offer";
 const NEVER_PERSONAL = new Set(["Medicines", "Insurance"]);
@@ -69,18 +70,23 @@ function storeOptions(topic, words, cb, first = null) {
     .slice(0, 5);
 }
 
-function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "", words = "", cb = new Map() }) {
+function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "", words = "", g = "u", cb = new Map(), action = "" }) {
   // A photo of the item (images.js): made once in the background the
-  // first time anyone wants it; "" until then.
-  const image = item ? images.pathFor(item, topic) : "";
-  if (item && !image) images.want(item, topic);
+  // first time anyone wants it; "" until then. Its key includes who it is
+  // for, so a men's card never shows a women's photo.
+  const image = item ? images.pathFor(item, topic, g) : "";
+  if (item && !image) images.want(item, topic, g);
   return {
     image,
+    // Who the pick is for: "m", "f" or "u" (gender.js).
+    gender: g,
+    // "set_gender": the card asks the user to set their gender.
+    action,
     // The words searched at each store ("watches for men").
     query: words,
-    stores: storeOptions(topic, words, cb, m.id),
+    stores: m ? storeOptions(topic, words, cb, m.id) : [],
     key, label: LABEL, personal, title, body, reason, topic,
-    merchant: { id: m.id, name: m.name, color: m.color || "", category: m.category },
+    merchant: m ? { id: m.id, name: m.name, color: m.color || "", category: m.category } : null,
     cashback,
     // A search on the store's own site for this item; the app opens it
     // through /go/<store>?url= so our tracking is added on the server.
@@ -129,63 +135,102 @@ async function upcomingDates(uid, { now = Date.now(), tzOffsetMin = 330, within 
 }
 
 /**
- * FASHION FIRST (owner, 2026-12-07: "first show the fashions, dresses and
- * all ... based on their interest we can alter that"). Until enough is
- * known about the user, the row is filled with fashion for them: by the
- * gender on their profile when it is on, a mix otherwise. Their own
- * interests always come first and push these out.
- * [title, store, search words, what the photo shows]
+ * FASHION FIRST, FOR THEM (owner, 2026-12-07 and 2026-12-08: "first show
+ * the fashions ... if the user is male, only male things; if female, only
+ * female things"). Until enough is known about the user, the row is filled
+ * with these picks. Each is tagged "m", "f" or "u" (gender.js), and only
+ * the ones that fit the profile's gender are shown: men see men's and
+ * unisex picks, women see women's and unisex picks, and anyone who has not
+ * set a gender sees unisex picks only, with a card asking them to set it.
+ * Their own interests always come first and push these out.
+ *
+ * The order changes every day (two gendered picks, then one for anyone),
+ * so the row does not look the same each morning.
+ * { t: title, s: store, w: search words, p: what the photo shows, k: topic, g }
  */
+const STARTER_ITEMS = [
+  // Women's
+  { g: "f", t: "Dresses", s: "myntra", w: "dresses for women", p: "a women's summer dress", k: "fashion" },
+  { g: "f", t: "Heels", s: "ajio", w: "heels for women", p: "a pair of women's block heels", k: "fashion" },
+  { g: "f", t: "Makeup", s: "nykaa", w: "makeup kit for women", p: "a women's makeup kit with lipsticks, palette and brushes", k: "beauty" },
+  { g: "f", t: "Kurtis", s: "myntra", w: "kurtis for women", p: "a women's printed cotton kurti", k: "fashion" },
+  { g: "f", t: "Handbags", s: "myntra", w: "handbags for women", p: "a women's leather handbag", k: "fashion" },
+  { g: "f", t: "Smartwatches", s: "flipkart", w: "smartwatch for women", p: "a women's rose-gold smartwatch", k: "electronics" },
+  { g: "f", t: "Sarees", s: "ajio", w: "sarees for women", p: "a women's silk saree, folded", k: "fashion" },
+  { g: "f", t: "Sneakers", s: "myntra", w: "sneakers for women", p: "a pair of women's white sneakers", k: "fashion" },
+  { g: "f", t: "Skincare", s: "nykaa", w: "skincare for women", p: "women's skincare bottles: serum, moisturiser and sunscreen", k: "beauty" },
+  { g: "f", t: "Earrings", s: "myntra", w: "earrings for women", p: "a pair of women's gold-tone earrings", k: "fashion" },
+  { g: "f", t: "Perfumes", s: "nykaa", w: "perfume for women", p: "an elegant women's perfume bottle", k: "beauty" },
+  { g: "f", t: "Tops", s: "ajio", w: "tops for women", p: "a women's stylish casual top", k: "fashion" },
+  { g: "f", t: "Flats", s: "myntra", w: "flats for women", p: "a pair of women's ballet flats", k: "fashion" },
+  { g: "f", t: "Ethnic Sets", s: "myntra", w: "ethnic sets for women", p: "a women's kurta set with dupatta", k: "fashion" },
+  { g: "f", t: "Haircare", s: "nykaa", w: "haircare for women", p: "women's haircare: shampoo, conditioner and hair oil bottles", k: "beauty" },
+  { g: "f", t: "Watches", s: "myntra", w: "watches for women", p: "a women's elegant analog wrist watch", k: "fashion" },
+  // Men's
+  { g: "m", t: "Shirts", s: "myntra", w: "shirts for men", p: "a men's casual cotton shirt", k: "fashion" },
+  { g: "m", t: "Sneakers", s: "myntra", w: "sneakers for men", p: "a pair of men's white sneakers", k: "fashion" },
+  { g: "m", t: "Jeans", s: "ajio", w: "jeans for men", p: "a pair of men's blue jeans", k: "fashion" },
+  { g: "m", t: "Watches", s: "myntra", w: "watches for men", p: "a men's analog wrist watch", k: "fashion" },
+  { g: "m", t: "Trimmers", s: "amazon", w: "beard trimmer for men", p: "a men's beard trimmer", k: "beauty" },
+  { g: "m", t: "T-Shirts", s: "ajio", w: "t-shirts for men", p: "a men's plain crew-neck t-shirt", k: "fashion" },
+  { g: "m", t: "Formal Shoes", s: "myntra", w: "formal shoes for men", p: "a pair of men's brown leather formal shoes", k: "fashion" },
+  { g: "m", t: "Kurtas", s: "myntra", w: "kurtas for men", p: "a men's festive kurta", k: "fashion" },
+  { g: "m", t: "Perfumes", s: "myntra", w: "perfume for men", p: "a men's perfume bottle", k: "beauty" },
+  { g: "m", t: "Sunglasses", s: "myntra", w: "sunglasses for men", p: "a pair of men's aviator sunglasses", k: "fashion" },
+  { g: "m", t: "Chinos", s: "myntra", w: "chinos for men", p: "a pair of men's beige chinos", k: "fashion" },
+  { g: "m", t: "Sports Shoes", s: "myntra", w: "sports shoes for men", p: "a pair of men's running shoes", k: "fashion" },
+  { g: "m", t: "Smartwatches", s: "flipkart", w: "smartwatch for men", p: "a men's black sports smartwatch", k: "electronics" },
+  { g: "m", t: "Wallets", s: "myntra", w: "wallets for men", p: "a men's brown leather wallet", k: "fashion" },
+  { g: "m", t: "Belts", s: "myntra", w: "belts for men", p: "a men's leather belt", k: "fashion" },
+  { g: "m", t: "Gym Wear", s: "myntra", w: "gym wear for men", p: "men's gym wear: a training t-shirt and shorts", k: "sports" },
+  // For anyone
+  { g: "u", t: "Smartphones", s: "amazon", w: "smartphones", p: "a modern smartphone", k: "electronics" },
+  { g: "u", t: "Earbuds", s: "amazon", w: "wireless earbuds", p: "wireless earbuds in their case", k: "electronics" },
+  { g: "u", t: "Kitchen", s: "amazon", w: "kitchen appliances", p: "a modern kitchen mixer grinder", k: "home" },
+  { g: "u", t: "Home Decor", s: "amazon", w: "home decor", p: "home decor: a vase, cushions and a lamp", k: "home" },
+  { g: "u", t: "Backpacks", s: "amazon", w: "laptop backpacks", p: "a laptop backpack", k: "home" },
+  { g: "u", t: "Fitness Gear", s: "amazon", w: "fitness equipment", p: "fitness gear: dumbbells, a yoga mat and a water bottle", k: "sports" },
+  { g: "u", t: "Laptops", s: "amazon", w: "laptops", p: "a slim modern laptop", k: "electronics" },
+  { g: "u", t: "Speakers", s: "amazon", w: "bluetooth speakers", p: "a portable bluetooth speaker", k: "electronics" },
+  { g: "u", t: "Air Fryers", s: "amazon", w: "air fryer", p: "an air fryer", k: "home" },
+  { g: "u", t: "Power Banks", s: "amazon", w: "power bank", p: "a slim power bank", k: "electronics" },
+  { g: "u", t: "Luggage", s: "amazon", w: "trolley bags", p: "a hard-shell trolley suitcase", k: "home" },
+  { g: "u", t: "Bedsheets", s: "amazon", w: "bedsheets", p: "a neatly made bed with a printed bedsheet", k: "home" },
+  { g: "u", t: "Books", s: "amazon", w: "bestselling books", p: "a stack of bestselling books", k: "books" },
+];
+
+function rotate(list, n) {
+  if (!list.length) return list;
+  const k = ((n % list.length) + list.length) % list.length;
+  return [...list.slice(k), ...list.slice(0, k)];
+}
+
+/**
+ * The picks for a gender ("m", "f" or "u") on a given day number: two
+ * gendered picks, then one for anyone; unisex only when "u".
+ */
+function startersFor(g, dayNo = 0) {
+  const mine = rotate(STARTER_ITEMS.filter((i) => i.g === g && g !== "u"), dayNo);
+  const any = rotate(STARTER_ITEMS.filter((i) => i.g === "u"), dayNo);
+  if (!mine.length) return any;
+  const out = [];
+  let a = 0;
+  let b = 0;
+  while (a < mine.length || b < any.length) {
+    for (let j = 0; j < 2 && a < mine.length; j++) out.push(mine[a++]);
+    if (b < any.length) out.push(any[b++]);
+  }
+  return out;
+}
+
+/** Legacy view used by tests and admin: the lists by profile gender. */
 const STARTERS = {
-  // Interleaved on purpose, so the sliding row shows clothes, shoes,
-  // beauty, gadgets and home in turn rather than six dresses.
-  female: [
-    ["Dresses", "myntra", "dresses for women", "a women's summer dress", "fashion"],
-    ["Heels", "ajio", "heels for women", "a pair of women's block heels", "fashion"],
-    ["Makeup", "nykaa", "makeup kit", "a makeup kit with lipsticks, palette and brushes", "beauty"],
-    ["Kurtis", "myntra", "kurtis for women", "a women's printed cotton kurti", "fashion"],
-    ["Handbags", "myntra", "handbags for women", "a women's leather handbag", "fashion"],
-    ["Smartwatches", "flipkart", "smartwatch for women", "a rose-gold smartwatch", "electronics"],
-    ["Sarees", "ajio", "sarees", "a silk saree", "fashion"],
-    ["Sneakers", "myntra", "sneakers for women", "a pair of women's white sneakers", "fashion"],
-    ["Skincare", "nykaa", "skincare", "skincare bottles: serum, moisturiser and sunscreen", "beauty"],
-    ["Earrings", "myntra", "earrings for women", "a pair of gold-tone earrings", "fashion"],
-    ["Perfumes", "nykaa", "perfume for women", "a perfume bottle for women", "beauty"],
-    ["Earbuds", "amazon", "wireless earbuds", "wireless earbuds in their case", "electronics"],
-    ["Kitchen", "amazon", "kitchen appliances", "a modern kitchen mixer grinder", "home"],
-    ["Home Decor", "amazon", "home decor", "home decor: a vase, cushions and a lamp", "home"],
-  ],
-  male: [
-    ["Shirts", "myntra", "shirts for men", "a men's casual cotton shirt", "fashion"],
-    ["Sneakers", "myntra", "sneakers for men", "a pair of men's white sneakers", "fashion"],
-    ["Smartphones", "amazon", "smartphones", "a modern smartphone", "electronics"],
-    ["Jeans", "ajio", "jeans for men", "a pair of men's blue jeans", "fashion"],
-    ["Watches", "myntra", "watches for men", "a men's analog wrist watch", "fashion"],
-    ["Trimmers", "amazon", "beard trimmer", "a men's beard trimmer", "beauty"],
-    ["T-Shirts", "ajio", "t-shirts for men", "a men's plain crew-neck t-shirt", "fashion"],
-    ["Formal Shoes", "myntra", "formal shoes for men", "a pair of men's brown leather formal shoes", "fashion"],
-    ["Earbuds", "amazon", "wireless earbuds", "wireless earbuds in their case", "electronics"],
-    ["Kurtas", "myntra", "kurtas for men", "a men's festive kurta", "fashion"],
-    ["Perfumes", "myntra", "perfume for men", "a perfume bottle for men", "beauty"],
-    ["Backpacks", "myntra", "backpacks", "a men's laptop backpack", "fashion"],
-    ["Sunglasses", "myntra", "sunglasses for men", "a pair of men's aviator sunglasses", "fashion"],
-    ["Sports Gear", "amazon", "sports and fitness", "fitness gear: dumbbells, a yoga mat and a bottle", "sports"],
-  ],
+  female: startersFor("f"),
+  male: startersFor("m"),
+  any: startersFor("u"),
 };
-STARTERS.any = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-  .map((i) => (i % 2 ? STARTERS.male : STARTERS.female)[Math.floor(i / 2)]);
 /** The row is filled to this many with these picks. */
 const MIN_CARDS = 12;
-
-async function genderOf(uid) {
-  try {
-    const r = await require("../db").one("SELECT gender FROM users WHERE id = $1", [uid]);
-    const g = String((r && r.gender) || "").toLowerCase();
-    return g === "female" || g === "male" ? g : "any";
-  } catch (_) {
-    return "any";
-  }
-}
 
 function when(days) {
   return days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
@@ -224,6 +269,8 @@ function storesIn(categories, cb, { topic = "", detail = "" } = {}) {
 async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14, general = false } = {}) {
   const uid = Number(userId);
   const personal = await store.allowed(uid);
+  // The profile's gender decides what may be shown, consent or not.
+  const g = await gender.ofUser(uid);
   const cb = await cashbackStores();
   const out = [];
   const seen = new Set();
@@ -249,35 +296,47 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
     for (const i of await store.interests(uid)) {
       const topic = store.TOPICS[i.topic];
       if (!topic) continue;
-      const m = storesIn(topic.categories, cb, { topic: i.topic, detail: i.detail })[0];
-      if (!m) continue;
       const what = i.detail || topic.name;
+      // "heels" is never shown to a man, a beard trimmer never to a woman.
+      const who = gender.forUser(i.detail || "", i.topic, g);
+      if (!gender.fits(g, who.g)) continue;
+      const m = storesIn(topic.categories, cb, { topic: i.topic, detail: who.words })[0];
+      if (!m) continue;
       push(card(m, {
-        key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic, item: what,
+        key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic, item: what, g: who.g,
         title: what,
         body: cb.has(m.id) ? `On ${m.name}, with cashback` : `On ${m.name}`,
         reason: i.source === "auto"
           ? "You mentioned this"
           : "You added this",
-        target: (i.detail && merchants.searchUrl(m, i.detail)) || "",
-        words: i.detail || "", cb,
+        target: (who.words && merchants.searchUrl(m, who.words)) || "",
+        words: who.words || "", cb,
       }));
     }
   }
 
-  // Fashion first, until their own interests fill the row. The gender on
-  // the profile is used only while Personalised Offers is on.
+  // Not known yet: one card asking for it, so the picks can suit them.
+  if (g === "u") {
+    push(card(null, {
+      key: "profile:gender", action: "set_gender",
+      title: "Picks for You", body: "", reason: "Tell us who to shop for",
+    }));
+  }
+
+  // Fashion first, until their own interests fill the row; only picks
+  // that fit the profile's gender, in a new order each day.
   if (out.length < MIN_CARDS) {
-    const g = personal ? await genderOf(uid) : "any";
-    for (const [title, storeId, words, photo, topic] of STARTERS[g] || STARTERS.any) {
+    const dayNo = Math.floor((now + tzOffsetMin * 60_000) / 86_400_000);
+    for (const it of startersFor(g, dayNo)) {
       if (out.length >= MIN_CARDS) break;
-      const m = merchants.BY_ID.get(storeId);
+      if (!gender.fits(g, it.g)) continue;
+      const m = merchants.BY_ID.get(it.s);
       if (!m) continue;
       push(card(m, {
-        key: `starter:${g}:${title.toLowerCase()}`, cashback: cb.has(m.id), topic, item: photo,
-        title, body: `On ${m.name}`, reason: "Trending now",
-        target: merchants.searchUrl(m, words) || "",
-        words, cb,
+        key: `starter:${it.g}:${it.t.toLowerCase()}`, cashback: cb.has(m.id), topic: it.k, item: it.p, g: it.g,
+        title: it.t, body: `On ${m.name}`, reason: "Trending now",
+        target: merchants.searchUrl(m, it.w) || "",
+        words: it.w, cb,
       }));
     }
   }
@@ -312,4 +371,6 @@ async function dailyOffer(userId, { tzOffsetMin = 330, now = Date.now() } = {}) 
   return mine[0].key.startsWith("date:") ? mine[0] : mine[day % mine.length];
 }
 
-module.exports = { forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL, STARTERS, MIN_CARDS };
+module.exports = {
+  forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL, STARTERS, STARTER_ITEMS, startersFor, MIN_CARDS,
+};
