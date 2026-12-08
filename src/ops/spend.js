@@ -128,8 +128,24 @@ function bind() {
 
 /** Runs fn as the given user (background work that knows who it is for). */
 function as(userId, fn) {
-  return als.run({ userId: Number(userId) || null }, fn);
+  return als.run({ userId: Number(userId) || null, background: true }, fn);
 }
+
+/**
+ * WORK THE SERVER DOES ON ITS OWN ACCOUNT (review, 2026-12-08): learning a
+ * fact from what was said, noting a promise, the day's summary, the morning
+ * brief, a reminder, a scheduler sweep. It often runs inside the request of
+ * the person it is for, so it carries their id and its cost is metered to
+ * them, but they did not ask for it now. The Free users' shared pool
+ * (billing/pool.js) refuses what a person ASKS for when it is used up;
+ * refusing this as well meant a Free user's reminders and memory silently
+ * stopped for the rest of the day. Inside background(fn) the pool is never
+ * the reason for a refusal; the dollar caps still are.
+ */
+function background(fn) {
+  return als.run({ ...(als.getStore() || {}), background: true }, fn);
+}
+const isBackground = () => Boolean((als.getStore() || {}).background);
 
 let migrated = false;
 async function migrate(exec) {
@@ -371,7 +387,7 @@ async function billed(days = 30, { fetchImpl = fetch } = {}) {
 }
 
 module.exports = {
-  bind, as, currentUser, record, openai, bolna, billed, migrate, liveTurn,
+  bind, as, background, isBackground, currentUser, record, openai, bolna, billed, migrate, liveTurn,
   // for tests
   tokenCost, tokensOf, featureOf, priceOf, liveTurnCost, sessionReserve, isMigrated: () => migrated,
 };

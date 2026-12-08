@@ -444,7 +444,8 @@ const RELAY_RX =
 function extractAndStore(userId, userText) {
   const text = String(userText || "");
   if (!userId || RELAY_RX.test(text) || !looksSelfDescriptive(text)) return;
-  (async () => {
+  // The server's own work: never refused by the Free pool (ops/spend.js).
+  require("../ops/spend").background(async () => {
     try {
       const { reply } = await generateReply(
         [{ role: "user", content: String(userText).slice(0, 1500) }],
@@ -461,7 +462,7 @@ function extractAndStore(userId, userText) {
     } catch (_) {
       /* memory is best-effort by design */
     }
-  })();
+  });
 }
 
 module.exports = {

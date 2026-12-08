@@ -31,7 +31,9 @@ const PROVIDERS = {
     dims: 1536,
     async embed(texts) {
       const base = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-      await require("../ops/budget").check({ path: "/embeddings" });
+      // An embedding is the memory's own housekeeping (a fraction of a
+      // paisa each): never refused by the Free pool, only by the dollar caps.
+      await require("../ops/spend").background(() => require("../ops/budget").check({ path: "/embeddings" }));
       const r = await fetch(`${base}/embeddings`, {
         method: "POST",
         headers: {

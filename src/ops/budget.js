@@ -183,8 +183,10 @@ async function check({ path = "", userId, now = Date.now() } = {}) {
       }
     }
     // The Free users' shared daily pool (billing/pool.js): inside the
-    // dollar brakes above, never instead of them.
-    if (uid) await require("../billing/pool").check(uid, { now });
+    // dollar brakes above, never instead of them. Only for what the person
+    // asked for: the server's own work for them (ops/spend.js background)
+    // is counted in the pool and never refused by it.
+    if (uid && !require("./spend").isBackground()) await require("../billing/pool").check(uid, { now });
   } catch (e) {
     if (e && e.scope === "free_pool") {
       console.warn(`[budget] refused ${path || "call"} (free pool${uid ? `, user ${uid}` : ""})`);

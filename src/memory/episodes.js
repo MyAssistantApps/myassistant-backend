@@ -146,10 +146,12 @@ function ensure(userId, tz) {
         transcript += line;
       }
       const { generateReply } = require("../services/ai/router");
-      const { reply } = await generateReply(
+      // The day's summary is the server's own work: never refused by the
+      // Free pool (ops/spend.js background).
+      const { reply } = await require("../ops/spend").background(() => generateReply(
         [{ role: "user", content: transcript }],
         { system: SUMMARY_PROMPT, maxTokens: 160, timeoutMs: 30_000, noRetry: true }
-      );
+      ));
       const text = String(reply || "").trim();
       const summary = !text || /^none\.?$/i.test(text) ? NONE : text.slice(0, 500);
       await saveDay(uid, day, summary, userTurns);

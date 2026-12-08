@@ -442,7 +442,9 @@ async function scriptFor(uid, brief, opts = {}) {
   let source = "template";
   if (aiOn()) {
     try {
-      const raw = await modelScript(f);
+      // The morning brief is prepared for the person, not asked for turn by
+      // turn: never refused by the Free pool (ops/spend.js background).
+      const raw = await require("../ops/spend").background(() => modelScript(f));
       const said = withOffer(raw, f.offer);
       const why = !raw.trim()
         ? "no script"

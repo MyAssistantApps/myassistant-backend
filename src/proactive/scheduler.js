@@ -643,6 +643,12 @@ async function sweepHearingReminders() {
 }
 
 async function sweep() {
+  // Everything below is the server's own work (reminders, briefs, recall
+  // calls): never refused by the Free pool (ops/spend.js background).
+  return require("../ops/spend").background(sweepAll);
+}
+
+async function sweepAll() {
   // Calls whose result never came back (agentCall.closeStale): closed as
   // failed and the user told. On its own line — a failure here must not
   // cost the other sweeps.

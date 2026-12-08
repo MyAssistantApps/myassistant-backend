@@ -507,6 +507,123 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     env({ CREDITS: "observe" });
   });
 
+  // Review, 2026-12-08: the floor is Rs 100 a day and one account could cost
+  // Rs 264, so a few throwaway accounts emptied the pool for everyone; and
+  // the check also stopped the server's own work for Free users.
+  const poolDay = async (fn) => {
+    const pool = require("../src/billing/pool");
+    const budget = require("../src/ops/budget");
+    const today0 = Date.now() - (Date.now() % 86_400_000);
+    await db.run("DELETE FROM ai_spend WHERE at >= $1", [today0]);
+    await db.run("DELETE FROM wallet_orders WHERE status = 'paid'");
+    pool._reset(); budget._reset();
+    process.env.SPEND_DAILY_USD_USER = "100"; process.env.SPEND_DAILY_USD_GLOBAL = "1000"; process.env.SPEND_DAILY_USD_UNVERIFIED = "100";
+    env({ CREDITS: "enforce" });
+    try {
+      await fn(pool, budget);
+    } finally {
+      delete process.env.SPEND_DAILY_USD_USER; delete process.env.SPEND_DAILY_USD_GLOBAL; delete process.env.SPEND_DAILY_USD_UNVERIFIED;
+      await db.run("DELETE FROM ai_spend WHERE at >= $1", [today0]);
+      pool._reset(); budget._reset();
+      env({ CREDITS: "observe" });
+    }
+  };
+  const cost = (uid, usd, feature = "chat") =>
+    db.run("INSERT INTO ai_spend (at, user_id, feature, model, cost_usd) VALUES ($1,$2,$3,'m',$4)", [Date.now(), uid, feature, usd]);
+  const USED_UP = (e) => e.status === 402 && e.scope === "free_pool" && /free answers are used up/.test(e.message);
+
+  await test("one account cannot empty the pool: its own share (Rs 8) stops it, and everyone else is still answered", async () => {
+    await poolDay(async (pool) => {
+      const greedy = await mk("pool-greedy");
+      const other = await mk("pool-other");
+      assert.deepStrictEqual([pool.cfg().userInr, pool.cfg().unverifiedInr, pool.cfg().unverifiedShare], [8, 3, 0.3]);
+      await cost(greedy, 0.08); // Rs 7.04: inside the share
+      await pool.check(greedy);
+      await cost(greedy, 0.02); // Rs 8.80 in all
+      pool._reset();
+      await assert.rejects(pool.check(greedy), USED_UP);
+      const t = await pool.today();
+      assert.deepStrictEqual([t.usedInr, t.capInr, t.userInr], [8.8, 100, 8], "the pool itself is nowhere near used");
+      await pool.check(other);
+      // The share is a setting.
+      process.env.FREE_POOL_USER_INR_DAY = "20";
+      pool._reset();
+      try { await pool.check(greedy); } finally { delete process.env.FREE_POOL_USER_INR_DAY; }
+    });
+  });
+
+  await test("an unverified account has a smaller share (Rs 3), a typed number is unverified, and unverified accounts together cannot use the proven users' part", async () => {
+    await poolDay(async (pool) => {
+      const mkUnverified = async (name) => {
+        const u = await mk(name);
+        await db.run("UPDATE users SET phone_number = NULL, phone_verified_at = NULL WHERE id = $1", [u]);
+        return u;
+      };
+      const one = await mkUnverified("pool-unv");
+      await cost(one, 0.03); // Rs 2.64
+      await pool.check(one);
+      await cost(one, 0.01); // Rs 3.52
+      pool._reset();
+      await assert.rejects(pool.check(one), USED_UP);
+      const typed = await mk("pool-typed");
+      await db.run("UPDATE users SET phone_verified_method = 'typed' WHERE id = $1", [typed]);
+      await cost(typed, 0.04); // Rs 3.52: over an unverified share, under a proven one
+      pool._reset();
+      await assert.rejects(pool.check(typed), USED_UP);
+      // Throwaway accounts, each inside its own share: 10 x Rs 2.64 with the
+      // two above is Rs 33.44, past the Rs 30 unverified accounts may use.
+      for (let i = 0; i < 10; i++) await cost(await mkUnverified(`pool-throw${i}`), 0.03);
+      pool._reset();
+      const t = await pool.today();
+      assert.deepStrictEqual([t.unverifiedCapInr, t.unverifiedUsedInr, t.usedInr], [30, 33.44, 33.44]);
+      const fresh = await mkUnverified("pool-fresh");
+      await assert.rejects(pool.check(fresh), USED_UP, "a new throwaway account gets nothing more");
+      const proven = await mk("pool-proven");
+      await pool.check(proven); // the rest of the pool is theirs
+    });
+  });
+
+  await test("opening voice sessions does not use up a share: only what was spoken counts", async () => {
+    await poolDay(async (pool) => {
+      const u = await mk("pool-voice");
+      for (let i = 0; i < 30; i++) await cost(u, 0.02, "voice_session"); // Rs 52.80 of reservations
+      await pool.check(u);
+      assert.strictEqual((await pool.today()).usedInr, 0, "reservations are not money spent");
+      assert.strictEqual((await pool.mine(u, Date.now())).usedInr, 0);
+      await cost(u, 0.1, "voice_turn"); // Rs 8.80 really spoken
+      pool._reset();
+      await assert.rejects(pool.check(u), USED_UP);
+    });
+  });
+
+  await test("the server's own work for a Free user is counted in the pool and never refused by it; what they ask for is", async () => {
+    await poolDay(async (pool, budget) => {
+      const spend = require("../src/ops/spend");
+      const u = await mk("pool-bg");
+      await cost(u, 0.2); // Rs 17.60: far past the share
+      await assert.rejects(budget.check({ path: "/chat/completions", userId: u }), (e) => e.scope === "free_pool");
+      // A reminder, the morning brief, a memory, a summary:
+      await spend.background(() => budget.check({ path: "/chat/completions", userId: u }));
+      await spend.as(u, () => budget.check({ path: "/chat/completions" }));
+      assert.strictEqual(spend.isBackground(), false, "the mark does not leak out");
+      // ...and the places that do that work are marked.
+      const read = (f) => require("fs").readFileSync(require("path").join(__dirname, "..", f), "utf8");
+      for (const f of ["src/agents/memory.js", "src/commitments/service.js", "src/memory/learning.js", "src/memory/episodes.js",
+        "src/memory/embeddings.js", "src/services/briefScript.js", "src/proactive/scheduler.js"]) {
+        assert.match(read(f), /spend"\)\.background\(/, `${f} does its work as background`);
+      }
+      // The dollar caps still stop background work.
+      process.env.SPEND_DAILY_USD_USER = "0.1";
+      budget._reset();
+      await assert.rejects(spend.background(() => budget.check({ path: "/chat/completions", userId: u })), (e) => e.scope === "user");
+      process.env.SPEND_DAILY_USD_USER = "100";
+      // Observe: counted, said once in the log, nobody refused.
+      env({ CREDITS: "observe" });
+      pool._reset(); budget._reset();
+      await budget.check({ path: "/chat/completions", userId: u });
+    });
+  });
+
   await test("admin economics: credits counted beside the real AI cost per day, and the free pool", async () => {
     const u = await mk("econ");
     await store.addPack(u, 1000, { what: "t" });

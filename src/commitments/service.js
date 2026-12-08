@@ -121,7 +121,8 @@ function extractAsync(userId, text, { source = "voice" } = {}) {
   if (!userId || !text) return;
   if (DELIVERY_RX.test(text) && !/\bremind me\b/i.test(text)) return;
   if (!PROMISE_RX.test(text)) return; // no model call for an ordinary sentence
-  extract(userId, text, { source }).catch(() => {});
+  // The server's own work: never refused by the Free pool (ops/spend.js).
+  require("../ops/spend").background(() => extract(userId, text, { source })).catch(() => {});
 }
 
 async function extract(userId, text, { source = "voice", tzOffsetMin = 330 } = {}) {

@@ -126,7 +126,8 @@ function correctionCandidates(rows, userText, prevReply, limit = 10) {
 function afterTurn(userId, { user = "", reply = "", prevReply = "" } = {}) {
   const uid = Number(userId);
   if (!on() || !Number.isInteger(uid) || uid <= 0) return;
-  (async () => {
+  // The server's own work: never refused by the Free pool (ops/spend.js).
+  require("../ops/spend").background(async () => {
     try {
       const rows = await memory.listMemories(uid);
       if (!rows.length) return;
@@ -145,7 +146,7 @@ function afterTurn(userId, { user = "", reply = "", prevReply = "" } = {}) {
     } catch (e) {
       console.warn("memory learning: afterTurn failed:", e.message);
     }
-  })();
+  });
 }
 
 async function judgeCorrection(uid, rows, user, prevReply) {
