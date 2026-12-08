@@ -634,7 +634,10 @@ function publicUser(u) {
     // An account that skipped it while the testing switch is on is not
     // asked again at sign-in; the skip stops counting when the switch goes
     // off for the market release.
-    phoneSkipped: Boolean(u.phone_skipped_at) && process.env.ALLOW_DEV_PHONE_VERIFY === "true",
+    // Since 2026-12-08 the step is optional (PHONE_STEP, routes/phone.js):
+    // a skip counts unless PHONE_STEP=required.
+    phoneSkipped: Boolean(u.phone_skipped_at) && (process.env.ALLOW_DEV_PHONE_VERIFY === "true"
+      || String(process.env.PHONE_STEP || "optional").trim().toLowerCase() !== "required"),
     // What the user does (users/persona.js). '' = not chosen yet, and the
     // app asks before anything else. Sent here so the very first frame
     // after sign-in already knows which workspaces to show.

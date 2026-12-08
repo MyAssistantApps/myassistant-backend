@@ -1040,6 +1040,12 @@ async function start({ userId, userName, toNumber, contactName, task, lang, self
     throw { code: "failed", reason: "caller_rejected",
       message: "Please verify your phone number before the assistant places calls for you." };
   }
+  // Paid plans only (owner, 2026-12-08), on the server: only the wallet's
+  // "enforce" mode ever says no.
+  if (userId) {
+    const may = await require("../billing/service").allowed(userId, "call").catch(() => ({ ok: true }));
+    if (!may.ok) throw { code: "failed", reason: "plan", message: may.message };
+  }
   const quotaKey = system ? `sys:${userId}` : userId;
   const limit = system ? cfg().systemDailyLimit : cfg().dailyLimit;
   if (userId && !(await reserveDaily(quotaKey, limit, userId))) throw { code: "quota" };

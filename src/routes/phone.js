@@ -89,11 +89,22 @@ async function assignNumber(uid, phone, res) {
 
 // What the verify screen may offer. "sim" is Phone Number Verification;
 // "typed" is the testing switch below. The app asks rather than assumes.
+/**
+ * THE PHONE STEP IS OPTIONAL AT SIGN-UP (owner, 2026-12-08). PHONE_STEP=
+ * optional (the default) lets anyone finish sign-up without a number
+ * ("Not Now"); a verified number is still required for AI calls, cashback
+ * withdrawals, gift credits and the Professional trial, each checked where
+ * it happens. PHONE_STEP=required brings back the old gate (only a typed
+ * claim's testing switch could skip it).
+ */
+const phoneStepOptional = () => String(process.env.PHONE_STEP || "optional").trim().toLowerCase() !== "required";
+
 router.get("/methods", (_req, res) =>
   // `call` keeps its name for older app builds: "a code can be sent".
   // `channel` says how ("whatsapp" or "call"), for the wording.
+  // `skip`: the step can be left for later.
   res.json({ sim: pnv.configured(), call: callCode.configured(), channel: callCode.channel(),
-    channels: callCode.channels(), typed: devVerifyAllowed() })
+    channels: callCode.channels(), typed: devVerifyAllowed(), skip: phoneStepOptional() || devVerifyAllowed() })
 );
 
 /**
@@ -267,7 +278,7 @@ router.post("/skip", async (req, res) => {
   const uid = Number(req.user?.sub);
   if (!Number.isFinite(uid)) return res.status(401).json({ error: "unauthorized" });
   if (await accountGone(uid)) return res.status(401).json({ error: ACCOUNT_GONE });
-  if (!devVerifyAllowedFor(await db.findById(uid))) {
+  if (!phoneStepOptional() && !devVerifyAllowedFor(await db.findById(uid))) {
     return res.status(403).json({ error: "not available" });
   }
   await db.run("UPDATE users SET phone_skipped_at = $1 WHERE id = $2 AND phone_skipped_at IS NULL", [Date.now(), uid]);

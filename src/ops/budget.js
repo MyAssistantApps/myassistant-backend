@@ -182,7 +182,14 @@ async function check({ path = "", userId, now = Date.now() } = {}) {
         throw new BudgetError("realtime");
       }
     }
+    // The Free users' shared daily pool (billing/pool.js): inside the
+    // dollar brakes above, never instead of them.
+    if (uid) await require("../billing/pool").check(uid, { now });
   } catch (e) {
+    if (e && e.scope === "free_pool") {
+      console.warn(`[budget] refused ${path || "call"} (free pool${uid ? `, user ${uid}` : ""})`);
+      throw e;
+    }
     if (e instanceof BudgetError) {
       console.warn(`[budget] refused ${path || "call"} (${e.scope}${uid ? `, user ${uid}` : ""})`);
       throw e;

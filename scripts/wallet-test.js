@@ -40,17 +40,20 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
 
   await test("the approved plan table: free, Plus, Pro, Professional, and three packs", () => {
     const p = Object.fromEntries(service.DEFAULTS.plans.map((x) => [x.id, x]));
-    assert.deepStrictEqual([p.plus.pricePaise, p.plus.credits], [19900, 1500]);
-    assert.deepStrictEqual([p.pro.pricePaise, p.pro.credits], [49900, 5000]);
-    assert.deepStrictEqual([p.professional.pricePaise, p.professional.credits], [149900, 15000]);
-    assert.deepStrictEqual([p.free.freeDaily, p.free.liveVoice], [50, false]);
-    assert.ok(50 * 30 * 2.85 < 4500, "a free account costs under Rs 45 a month");
+    // Owner, 2026-12-08: prices unchanged; free 30 a day; Plus 2,000 + 20 a
+    // day; Pro 5,500 + 30 a day; Professional 17,000 + 50 a day.
+    assert.deepStrictEqual([p.plus.pricePaise, p.plus.credits, p.plus.freeDaily], [19900, 2000, 20]);
+    assert.deepStrictEqual([p.pro.pricePaise, p.pro.credits, p.pro.freeDaily], [49900, 5500, 30]);
+    assert.deepStrictEqual([p.professional.pricePaise, p.professional.credits, p.professional.freeDaily], [149900, 17000, 50]);
+    assert.deepStrictEqual([p.free.freeDaily, p.free.liveVoice], [30, false]);
+    assert.ok(30 * 30 * 2.85 < 2700, "a free account costs under Rs 27 a month");
     assert.deepStrictEqual(service.DEFAULTS.packs.map((x) => [x.credits, x.pricePaise]),
       [[1000, 9900], [5000, 44900], [10000, 79900]]);
     // Every plan and pack keeps a margin at 2.85 paise of cost a credit, after GST and a 15% store fee.
+    // A plan's daily credits count too (30 days of them).
     for (const x of [...service.DEFAULTS.plans.filter((y) => y.pricePaise), ...service.DEFAULTS.packs]) {
       const net = (x.pricePaise / 1.18) * 0.85;
-      assert.ok(x.credits * 2.85 < net * 0.6, `${x.id} keeps at least 40% margin`);
+      assert.ok((x.credits + 30 * (x.freeDaily || 0)) * 2.85 < net * 0.6, `${x.id} keeps at least 40% margin`);
     }
   });
 
@@ -194,7 +197,7 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await service.buy(u, "pro", { fetchImpl: fakeGateway(calls) });
     await service.onWebhook(paidEvent(calls[0].id, 49900));
     const b = await service.balance(u);
-    assert.deepStrictEqual([b.plan.id, b.monthly, b.plan.liveVoice], ["pro", 5000, true]);
+    assert.deepStrictEqual([b.plan.id, b.monthly, b.plan.liveVoice], ["pro", 5500, true]);
     const days = (Number(b.w.period_end) - Date.now()) / 86_400_000;
     assert.ok(days > 29.9 && days <= 30);
   });
@@ -244,7 +247,7 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     env({ CREDITS: "observe" });
     const u = await mk("pilot");
     const a = await service.grant(u, { plan: "professional", days: 60, note: "pilot clinic" });
-    assert.deepStrictEqual([a.plan.id, a.monthly], ["professional", 15000]);
+    assert.deepStrictEqual([a.plan.id, a.monthly], ["professional", 17000]);
     const b = await service.grant(u, { credits: 250 });
     assert.strictEqual(b.pack, 250);
     await assert.rejects(service.grant(u, {}), /plan or a number/);
@@ -269,15 +272,15 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
   env({ CREDITS: "observe" });
 
   await store.setSetting("growth", { streakStep: 0 }); // the daily gift has its own test below
-  await test("a new verified account: 50 free a day and 500 welcome credits, once", async () => {
+  await test("a new verified account: 30 free a day and 200 welcome credits, once", async () => {
     const u = await mk("new");
     const s = await service.summary(u);
-    assert.deepStrictEqual([s.credits.free, s.credits.pack, s.credits.total], [50, 500, 550]);
-    assert.deepStrictEqual([s.welcomed, s.welcome, s.paisePerCredit], [true, 500, 9.9], "500 credits are worth about Rs 50");
+    assert.deepStrictEqual([s.credits.free, s.credits.pack, s.credits.total], [30, 200, 230]);
+    assert.deepStrictEqual([s.welcomed, s.welcome, s.paisePerCredit], [true, 200, 9.9], "200 credits are worth about Rs 20");
     const again = await service.summary(u);
-    assert.deepStrictEqual([again.credits.pack, again.welcomed], [500, false], "not given twice");
+    assert.deepStrictEqual([again.credits.pack, again.welcomed], [200, false], "not given twice");
     assert.strictEqual(s.low, false);
-    assert.ok(s.activity.some((a) => a.what === "Welcome credits" && a.credits === 500));
+    assert.ok(s.activity.some((a) => a.what === "Welcome credits" && a.credits === 200));
   });
 
   await test("no verified number, no welcome credits (accounts cannot be farmed)", async () => {
@@ -298,10 +301,10 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await assert.rejects(growth.redeem(host, code), /your own/);
     await assert.rejects(growth.redeem(guest, "NOPE123"), /not valid/);
     const r = await growth.redeem(guest, code.toLowerCase());
-    assert.deepStrictEqual([r.friendCredits, r.referrerPaid], [500, true]);
-    assert.strictEqual((await service.summary(guest)).credits.pack, 1000, "welcome + invite");
+    assert.deepStrictEqual([r.friendCredits, r.referrerPaid], [200, true]);
+    assert.strictEqual((await service.summary(guest)).credits.pack, 400, "welcome + invite");
     const hs = await service.summary(host);
-    assert.deepStrictEqual([hs.credits.pack, hs.invite.joined, hs.invite.earned], [1000, 1, 500]);
+    assert.deepStrictEqual([hs.credits.pack, hs.invite.joined, hs.invite.earned], [400, 1, 200]);
     await assert.rejects(growth.redeem(guest, code), /already been used/);
     await assert.rejects(growth.redeem(host, await growth.codeFor(guest)), /not valid/, "no invite in return");
   });
@@ -314,14 +317,14 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     const a = await mk("f1"); const b = await mk("f2");
     assert.strictEqual((await growth.redeem(a, await growth.codeFor(host))).referrerPaid, true);
     assert.strictEqual((await growth.redeem(b, await growth.codeFor(host))).referrerPaid, false);
-    assert.strictEqual((await service.balance(b)).pack, 500, "the friend still gets theirs");
+    assert.strictEqual((await service.balance(b)).pack, 200, "the friend still gets theirs");
     await store.setSetting("growth", { streakStep: 0 });
   });
 
   await test("running low is flagged below 60 credits", async () => {
     await store.setSetting("growth", { welcome: 0, streakStep: 0 });
     const u = await mk("low");
-    assert.strictEqual((await service.summary(u)).low, true, "50 free only");
+    assert.strictEqual((await service.summary(u)).low, true, "30 free only");
     await store.setSetting("growth", { streakStep: 0 });
   });
 
@@ -340,6 +343,25 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await db.run("UPDATE wallets SET period_end = $2 WHERE user_id = $1", [doc, Date.now() - 1000]);
     assert.strictEqual((await service.summary(doc)).plan.id, "free", "the trial ends by itself");
     await assert.rejects(growth.startTrial(doc), /not available/, "once");
+  });
+
+  await test("the trial needs a verified number, and a number gets one trial whatever the account", async () => {
+    const noNum = Number((await db.one(
+      "INSERT INTO users (email, name, persona, created_at) VALUES ($1,'n','advocate',$2) RETURNING id",
+      [`w-${tag}-trialnonum@example.test`, Date.now()])).id);
+    const t = (await service.summary(noNum)).trial;
+    assert.deepStrictEqual([t.available, t.needsNumber], [false, true]);
+    await assert.rejects(growth.startTrial(noNum), /Verify your phone number/);
+    // Two practices on one number: the second is refused.
+    const a = await mk("trial-a"); const b = await mk("trial-b");
+    await db.run("UPDATE users SET persona = 'business' WHERE id = ANY($1)", [[a, b]]);
+    const phone = (await db.one("SELECT phone_number FROM users WHERE id = $1", [a])).phone_number;
+    await growth.startTrial(a);
+    // The number moves to the second account (the first gave it up).
+    await db.run("UPDATE users SET phone_number = NULL, phone_verified_at = NULL WHERE id = $1", [a]);
+    await db.run("UPDATE users SET phone_number = $2 WHERE id = $1", [b, phone]);
+    assert.strictEqual((await service.summary(b)).trial.available, false);
+    await assert.rejects(growth.startTrial(b), /not available/);
   });
 
   await test("coming back: a gift that grows with the days in a row, once a day, 100 more on day 7", async () => {
@@ -373,6 +395,105 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
   await test("erasing an account lists the invite tables", () => {
     const names = growth.USER_TABLES.map((t) => t.join("."));
     assert.deepStrictEqual(names, ["referral_codes.user_id", "referrals.referred_id", "wallet_streaks.user_id"]);
+  });
+
+  console.log("\nwallet — paid-only features and the free pool");
+  await require("../src/ops/spend").migrate(db.run);
+
+  await test("pictures and AI phone calls are for paying accounts only (enforce); gifts do not count as paying", async () => {
+    await db.run("DELETE FROM billing_settings"); await store.settings(true);
+    const u = await mk("paidonly");
+    env({ CREDITS: "observe" });
+    assert.strictEqual((await service.allowed(u, "image")).ok, true, "observe never refuses");
+    env({ CREDITS: "enforce" });
+    await store.addPack(u, 5000, { what: "Welcome credits" }); // a gift, not a purchase
+    for (const action of ["image", "call"]) {
+      const r = await service.allowed(u, action);
+      assert.deepStrictEqual([r.ok, r.code], [false, "plan"], action);
+      assert.match(r.message, /paid plans/);
+    }
+    assert.strictEqual((await service.allowed(u, "live")).code, "plan");
+    // A paid order makes bought credits count.
+    await db.run(`INSERT INTO wallet_orders (user_id, sku, amount_paise, status, created_at, paid_at) VALUES ($1,'pack_1000',9900,'paid',$2,$2)`, [u, Date.now()]);
+    assert.strictEqual((await service.allowed(u, "image")).ok, true);
+    const v = await mk("paidplan");
+    await store.setPlan(v, "plus", 2000, { what: "t" });
+    assert.strictEqual((await service.allowed(v, "call")).ok, true, "a paid plan");
+    // The server says no to the call itself, not only the app.
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../src/agents/agentCall.js"), "utf8");
+    assert.match(src, /allowed\(userId, "call"\)/);
+    const tools = require("fs").readFileSync(require("path").join(__dirname, "../src/tools/builtins.js"), "utf8");
+    assert.match(tools, /allowed\(ctx\.userId, "image"\)/);
+    env({ CREDITS: "observe" });
+  });
+
+  await test("the free pool: max(floor, 30% of 30 days' net revenue / 30); net = gross / 1.18 minus the gateway fee", async () => {
+    const pool = require("../src/billing/pool");
+    pool._reset();
+    await db.run("DELETE FROM wallet_orders WHERE status = 'paid'");
+    await db.run("DELETE FROM ai_spend WHERE at >= $1", [Date.now() - (Date.now() % 86_400_000)]);
+    let t = await pool.today();
+    assert.deepStrictEqual([t.capInr, t.usedInr, t.revenue30.netInr], [100, 0, 0], "no revenue: the floor");
+    const buyer = await mk("pool-buyer");
+    // ₹1,18,000 by Razorpay and ₹1,18,000 by Play in the last 30 days.
+    await db.run(`INSERT INTO wallet_orders (user_id, sku, amount_paise, provider, status, created_at, paid_at)
+      VALUES ($1,'pro',11800000,'razorpay','paid',$2,$2), ($1,'pro',11800000,'play','paid',$2,$2)`, [buyer, Date.now()]);
+    t = await pool.today();
+    // 100000 - 2784.8 + 100000 - 17700 = 179515.2 net; 30% / 30 = 1795.15
+    assert.strictEqual(t.revenue30.netInr, 179515.2);
+    assert.strictEqual(t.capInr, 1795.15);
+    await db.run("DELETE FROM wallet_orders WHERE user_id = $1", [buyer]);
+  });
+
+  await test("the free pool refuses Free users once used up (enforce), never paying users; observe only counts", async () => {
+    const pool = require("../src/billing/pool");
+    const budget = require("../src/ops/budget");
+    pool._reset(); budget._reset();
+    const free = await mk("pool-free");
+    const payer = await mk("pool-payer");
+    await store.setPlan(payer, "pro", 5500, { what: "t" });
+    // Free users have cost ₹100.32 today (1.14 USD at 88): the floor is used up.
+    await db.run("INSERT INTO ai_spend (at, user_id, feature, model, cost_usd) VALUES ($1,$2,'chat','m',1.14)", [Date.now(), free]);
+    await db.run("INSERT INTO ai_spend (at, user_id, feature, model, cost_usd) VALUES ($1,$2,'chat','m',5)", [Date.now(), payer]);
+    const t = await pool.today();
+    assert.strictEqual(t.usedInr, 100.32, "a paying user's cost is not in the pool");
+    env({ CREDITS: "observe" });
+    await pool.check(free);
+    env({ CREDITS: "enforce" });
+    pool._reset();
+    await assert.rejects(pool.check(free), (e) => e.status === 402 && e.message === "Today's free answers are used up. Upgrade, or come back tomorrow.");
+    await pool.check(payer);
+    // Through the spend brake every AI call passes (dollar caps lifted for the test).
+    process.env.SPEND_DAILY_USD_USER = "100"; process.env.SPEND_DAILY_USD_GLOBAL = "1000";
+    await assert.rejects(budget.check({ userId: free }), (e) => e.scope === "free_pool");
+    await budget.check({ userId: payer });
+    delete process.env.SPEND_DAILY_USD_USER; delete process.env.SPEND_DAILY_USD_GLOBAL;
+    env({ CREDITS: "off" });
+    pool._reset();
+    await pool.check(free); // the wallet is off: nobody is on a plan, the pool is not used
+    await db.run("DELETE FROM ai_spend WHERE user_id = ANY($1)", [[free, payer]]);
+    env({ CREDITS: "observe" });
+  });
+
+  await test("admin economics: credits counted beside the real AI cost per day, and the free pool", async () => {
+    const u = await mk("econ");
+    await store.addPack(u, 1000, { what: "t" });
+    await service.charge(u, 400, "test turn");
+    await db.run("INSERT INTO ai_spend (at, user_id, feature, model, cost_usd) VALUES ($1,$2,'chat','m',0.5)", [Date.now(), u]);
+    const express = require("express");
+    const app = express(); app.use(express.json()); app.use("/w", require("../src/billing/admin"));
+    const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
+    try {
+      const j = await (await fetch(`http://127.0.0.1:${server.address().port}/w/economics?days=2`)).json();
+      const today = j.rows[0];
+      assert.ok(today.credits >= 400 && today.userCostInr >= 44, JSON.stringify(today));
+      assert.ok(today.inrPerCredit > 0);
+      assert.strictEqual(j.assumedInrPerCredit, 0.0285);
+      assert.ok(j.pool && j.pool.capInr >= 100);
+    } finally {
+      server.close();
+      await db.run("DELETE FROM ai_spend WHERE user_id = $1", [u]);
+    }
   });
 
   console.log("\nwallet — Google Play purchases");
