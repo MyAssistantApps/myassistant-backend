@@ -119,7 +119,7 @@ const PRIVACY = `
 <tr><td>Maps, weather and search (OpenStreetMap Nominatim, Google Maps geocoding, Open-Meteo, Brave Search, SerpAPI)</td><td>Your approximate location or the place you name, and your search query, to find places, weather, news and answers. Your name and account are not sent.</td></tr>
 <tr><td>Market and news data (Yahoo Finance, Google News)</td><td>Market prices and headlines. Only the query is sent.</td></tr>
 <tr><td>Razorpay (payments)</td><td>Processing payments you make, if paid features are offered outside Google Play.</td></tr>
-<tr><td>Shopping partners and affiliate networks (Amazon Associates, Cuelinks and other affiliate networks, and the stores they serve)</td><td>When you open a store link or a Partner Offer from the app, the store and the network see that the visit came from MyAssistant, with an anonymous click reference, and may pay us a commission on purchases. They do not receive your name, contact details or interests. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
+<tr><td>Shopping partners and affiliate networks (such as Amazon Associates, Cuelinks, Admitad, vCommission, Involve Asia, INRDeals, Impact and Awin, and the stores they serve)</td><td>When you open a store link or a Partner Offer from the app, the store and the network see that the visit came from MyAssistant, with an anonymous click reference, and may pay us a commission on purchases. They do not receive your name, contact details or interests. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
 </table>
 
 <h2>4. Storage and security</h2>
