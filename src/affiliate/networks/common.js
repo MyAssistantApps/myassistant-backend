@@ -3,13 +3,20 @@
  */
 
 /** A JSON object from the environment ({"myntra":"123"}), or {}. */
+// Parsed once per value: links are built for every partner on every load.
+const parsed = new Map();
 function jsonEnv(name) {
+  const raw = process.env[name] || "";
+  if (!raw) return {};
+  const hit = parsed.get(name);
+  if (hit && hit.raw === raw) return hit.value;
+  let value = {};
   try {
-    const j = JSON.parse(process.env[name] || "{}");
-    return j && typeof j === "object" && !Array.isArray(j) ? j : {};
-  } catch (_) {
-    return {};
-  }
+    const j = JSON.parse(raw);
+    value = j && typeof j === "object" && !Array.isArray(j) ? j : {};
+  } catch (_) { /* a malformed setting is no setting */ }
+  parsed.set(name, { raw, value });
+  return value;
 }
 
 const env = (name) => String(process.env[name] || "").trim();

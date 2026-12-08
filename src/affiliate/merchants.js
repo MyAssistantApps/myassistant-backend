@@ -75,6 +75,9 @@ const BY_ID = new Map(MERCHANTS.map((m) => [m.id, m]));
  * or null: only the same host as the partner's url is ever allowed.
  */
 function deepLink(m, target) {
+  // No page asked for: nothing to check (and no exception to pay for:
+  // this runs for every partner on every For You load).
+  if (!target) return null;
   try {
     const u = new URL(String(target || ""));
     const host = new URL(m.url).hostname.replace(/^www\./, "");
@@ -157,10 +160,18 @@ const SEARCH = {
   booking: (q) => `https://www.booking.com/searchresults.html?ss=${enc(q)}`,
 };
 
+// The same few hundred searches are built on every For You load: kept.
+const searchMemo = new Map();
 function searchUrl(m, query) {
   const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const f = m && SEARCH[m.id];
-  return q && f ? deepLink(m, f(q)) : null;
+  if (!q || !f) return null;
+  const k = `${m.id}|${q}`;
+  if (searchMemo.has(k)) return searchMemo.get(k);
+  const url = deepLink(m, f(q));
+  if (searchMemo.size > 5000) searchMemo.clear();
+  searchMemo.set(k, url);
+  return url;
 }
 
 /** The list the app shows (no tracking ids in it). */
