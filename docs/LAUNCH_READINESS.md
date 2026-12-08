@@ -17,7 +17,7 @@ failed because OpenAI retired the image model). All were fixed and tested.
 
 | Area | Problem | Fix |
 |---|---|---|
-| Spend | Live voice sessions were metered at $0, so the daily limits never saw them. | Each session is metered at an estimate (`REALTIME_SESSION_USD`, default 0.10) against the user's cap; per-user (`REALTIME_DAILY_SESSIONS_USER`, 60) and whole-server (`REALTIME_DAILY_SESSIONS_GLOBAL`, 1500) daily session caps. `src/ops/budget.js`, `src/ops/spend.js` |
+| Spend | Live voice sessions were metered at $0, so the daily limits never saw them. | Opening a session counts a small reservation (`REALTIME_SESSION_USD`, default 0.02; it was 0.10 until 2026-12-08, which used up a user's 3-dollar cap after about 28 app opens) and each spoken turn is metered when the phone records it (`voice_turn`, from OpenAI's token counts); per-user (`REALTIME_DAILY_SESSIONS_USER`, 150) and whole-server (`REALTIME_DAILY_SESSIONS_GLOBAL`, 1500) daily session caps. `src/ops/budget.js`, `src/ops/spend.js` |
 | Spend | Fresh e-mail accounts could together use up the global AI budget. | `SPEND_DAILY_USD_UNVERIFIED` (0.50) until the phone is verified. |
 | Abuse | Verification calls could be requested in bulk. | Per-network daily limit on `/phone/call-code`; 2 per hour and 4 per day per account. |
 | Leaks | Provider error text could reach the phone from `/ai/generate`. | Only plain sentences are returned (`safeMessage` in `src/ai/routes.js`). |
