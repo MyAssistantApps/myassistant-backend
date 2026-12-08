@@ -131,7 +131,7 @@ async function redeem(userId, { productId, purchaseToken } = {}, { fetchImpl = f
   }
   const ref = `order-${order.id}`;
   try {
-    if (item.kind === "plan") await store.setPlan(uid, item.id, item.credits, { what: item.name, ref });
+    if (item.kind === "plan") await store.setPlan(uid, item.id, item.credits, { what: item.name, ref, freeDaily: item.freeDaily });
     else await store.addPack(uid, item.credits, { what: item.name, ref });
   } catch (e) {
     // Not credited: forget the claim so the phone's retry can credit it.

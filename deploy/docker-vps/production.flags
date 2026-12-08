@@ -25,6 +25,9 @@ APP_API_KEY=<secret>
 DATABASE_URL=<secret>
 GOOGLE_WEB_CLIENT_ID=<secret>
 JWT_SECRET=<secret>
+# The key for the one-trial-per-phone marks (billing/growth.js), on its own
+# so rotating JWT_SECRET never resets them. openssl rand -hex 32, once.
+PHONE_HASH_SECRET=<secret>
 OPENAI_API_KEY=<secret>
 # Photo edits (Style Studio try-ons): the edits endpoint rejects
 # gpt-image-1 on this account (2026-11-03).

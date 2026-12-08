@@ -77,7 +77,7 @@ function migrate() {
         last_day TEXT    NOT NULL,
         days     INTEGER NOT NULL
       );
-    `)).catch((e) => { migrated = null; throw e; });
+    `)).then(rebuildTrialMarks).catch((e) => { migrated = null; throw e; });
   }
   return migrated;
 }
@@ -115,10 +115,54 @@ const userRow = (userId) =>
 // A number that was only typed (the testing switch) earns nothing here.
 const { proven, provenSql } = require("../users/phoneProof");
 
-/** A keyed hash of a verified number: the trial's "used" mark. */
-function phoneHash(phone) {
-  const key = process.env.JWT_SECRET || "trial-phone";
+/**
+ * A keyed hash of a verified number: the trial's "used" mark.
+ *
+ * ITS OWN KEY, PHONE_HASH_SECRET (review, 2026-12-08). It was keyed with
+ * JWT_SECRET, so the day that secret is rotated (it signs sessions; rotating
+ * it is routine after any scare) every mark would stop matching and every
+ * number could take a second trial. Without PHONE_HASH_SECRET the old key
+ * is still used, so nothing breaks on a server that has not set it yet; the
+ * production config test says so.
+ */
+function phoneKey() {
+  const own = String(process.env.PHONE_HASH_SECRET || "").trim();
+  return own || process.env.JWT_SECRET || "trial-phone";
+}
+function phoneHash(phone, key = phoneKey()) {
   return crypto.createHmac("sha256", key).update(`trial|${String(phone || "").replace(/[^0-9+]/g, "")}`).digest("hex");
+}
+
+/**
+ * THE MARKS ARE REBUILT FROM THE LEDGER whenever they could be missing:
+ * trials started before the marks existed (they left only a ledger row,
+ * trial-<user id>), and after the key changes (a mark made with the old key
+ * no longer matches). For every account that had a trial and still holds a
+ * number, the number's mark is written with today's key. Runs once per key:
+ * the key's fingerprint is kept in billing_settings.
+ */
+async function rebuildTrialMarks() {
+  const key = phoneKey();
+  const print = crypto.createHmac("sha256", key).update("trial-marks-key").digest("hex").slice(0, 16);
+  const had = await one("SELECT value FROM billing_settings WHERE key = 'trial_marks_key'");
+  if (had && had.value === print) return 0;
+  const rows = await query(
+    `SELECT u.phone_number, MIN(l.at) AS at
+       FROM wallet_ledger l JOIN users u ON u.id = l.user_id
+      WHERE l.ref = 'trial-' || u.id::text AND u.phone_number IS NOT NULL AND u.phone_number <> ''
+      GROUP BY u.phone_number`);
+  let n = 0;
+  for (const r of rows) {
+    const made = await one(
+      `INSERT INTO wallet_trial_phones (phone_hash, at) VALUES ($1,$2)
+       ON CONFLICT (phone_hash) DO NOTHING RETURNING phone_hash`, [phoneHash(r.phone_number, key), Number(r.at) || Date.now()]);
+    if (made) n++;
+  }
+  await run(
+    `INSERT INTO billing_settings (key, value, updated_at) VALUES ('trial_marks_key', $1::jsonb, $2)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`, [JSON.stringify(print), Date.now()]);
+  if (n) console.log(`wallet: ${n} trial mark(s) rebuilt from the ledger`);
+  return n;
 }
 
 /** The welcome credits, once, for an account with a verified number. */
@@ -200,8 +244,12 @@ async function startTrial(userId) {
     `INSERT INTO wallet_trial_phones (phone_hash, at) VALUES ($1,$2)
      ON CONFLICT (phone_hash) DO NOTHING RETURNING phone_hash`, [phoneHash(u.phone_number), Date.now()]);
   if (!claimed) throw new GrowthError("trial", "The free trial has already been used with this phone number.");
+  // The plan's daily allowance as it stands today goes with the pass.
+  const plans = await require("./service").table("plans");
+  const pro = plans.find((p) => p.id === "professional");
   const ok = await store.setPlan(userId, "professional", c.trialCredits, {
-    days: c.trialDays, what: `Professional plan, ${c.trialDays}-day trial`, ref: `trial-${Number(userId)}` });
+    days: c.trialDays, what: `Professional plan, ${c.trialDays}-day trial`, ref: `trial-${Number(userId)}`,
+    freeDaily: pro ? pro.freeDaily : null });
   if (!ok) throw new GrowthError("trial", "The free trial is not available on this account.");
   return { plan: "professional", days: c.trialDays, credits: c.trialCredits };
 }
@@ -311,4 +359,5 @@ async function daily(userId, now) {
   return checkin(userId, await config(), await userRow(userId), now);
 }
 
-module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, daily, giftFor, GrowthError, USER_TABLES };
+module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, daily, giftFor, GrowthError, USER_TABLES,
+  _phoneHash: phoneHash, _rebuildTrialMarks: rebuildTrialMarks };

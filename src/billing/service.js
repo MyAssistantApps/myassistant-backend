@@ -75,6 +75,18 @@ async function planOf(id) {
   return plans.find((p) => p.id === id) || plans.find((p) => p.id === "free") || DEFAULTS.plans[0];
 }
 
+/**
+ * The plan as THIS wallet holds it: a pass keeps the daily allowance it was
+ * bought with until it ends (store.js plan_free_daily), whatever the plan
+ * table says today.
+ */
+async function planFor(w) {
+  const plan = await planOf(w.plan);
+  const kept = w.plan_free_daily;
+  if (plan.id === "free" || kept === null || kept === undefined) return plan;
+  return { ...plan, freeDaily: Number(kept) };
+}
+
 /** Minutes of speech in these words: 900 characters a minute, a quarter-minute at least. */
 function minutesOf(...texts) {
   const chars = texts.reduce((n, t) => n + String(t || "").length, 0);
@@ -107,7 +119,7 @@ async function charge(userId, credits, what) {
     if (m === "off" || !userId || !(credits > 0)) return null;
     await require("./growth").welcome(userId).catch(() => {});
     const w = await store.get(userId);
-    const plan = await planOf(w.plan);
+    const plan = await planFor(w);
     return await store.spend(userId, credits, { what, freeDaily: plan.freeDaily });
   } catch (e) {
     console.warn("wallet: charge failed:", e.message);
@@ -142,7 +154,7 @@ async function isPaid(userId, b) {
 
 async function balance(userId) {
   const w = await store.get(userId);
-  const plan = await planOf(w.plan);
+  const plan = await planFor(w);
   const free = Math.max(0, plan.freeDaily - Number(w.free_used));
   return { plan, w, free, monthly: Number(w.monthly_left), pack: Number(w.pack_left),
     total: free + Number(w.monthly_left) + Number(w.pack_left) };
@@ -234,7 +246,7 @@ async function skuOf(sku) {
   const plans = await table("plans");
   const packs = await table("packs");
   const plan = plans.find((p) => p.id === sku && p.pricePaise > 0);
-  if (plan) return { kind: "plan", id: plan.id, name: `${plan.name} plan, 30 days`, pricePaise: plan.pricePaise, credits: plan.credits };
+  if (plan) return { kind: "plan", id: plan.id, name: `${plan.name} plan, 30 days`, pricePaise: plan.pricePaise, credits: plan.credits, freeDaily: plan.freeDaily };
   const pack = packs.find((p) => p.id === sku);
   if (pack) return { kind: "pack", id: pack.id, name: `${pack.credits.toLocaleString("en-IN")} credits`, pricePaise: pack.pricePaise, credits: pack.credits };
   return null;
@@ -297,7 +309,7 @@ async function onWebhook(event) {
   const item = await skuOf(claimed.sku);
   if (!item) return { order: Number(order.id), credited: false };
   const ref = `order-${claimed.id}`;
-  if (item.kind === "plan") await store.setPlan(claimed.user_id, item.id, item.credits, { what: item.name, ref });
+  if (item.kind === "plan") await store.setPlan(claimed.user_id, item.id, item.credits, { what: item.name, ref, freeDaily: item.freeDaily });
   else await store.addPack(claimed.user_id, item.credits, { what: item.name, ref });
   notify(claimed.user_id, "Credits Added", `${item.name} is active. ${item.credits.toLocaleString("en-IN")} credits were added to your wallet.`);
   return { order: Number(claimed.id), credited: true, userId: Number(claimed.user_id) };
@@ -315,7 +327,7 @@ async function grant(userId, { plan, credits, days, note }) {
   if (plan) {
     const p = await planOf(plan);
     if (p.id !== plan) throw new BuyError("sku", "No such plan.");
-    await store.setPlan(userId, p.id, credits != null ? Number(credits) : p.credits, { days: Number(days) || 30, what: note || `${p.name} plan (granted)` });
+    await store.setPlan(userId, p.id, credits != null ? Number(credits) : p.credits, { days: Number(days) || 30, what: note || `${p.name} plan (granted)`, freeDaily: p.freeDaily });
   } else if (Number(credits) > 0) {
     await store.addPack(userId, Number(credits), { what: note || "Credits granted" });
   } else throw new BuyError("sku", "Give a plan or a number of credits.");
@@ -323,6 +335,6 @@ async function grant(userId, { plan, credits, days, note }) {
 }
 
 module.exports = {
-  DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance, isPaid,
+  DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance, isPaid, planFor,
   summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
 };

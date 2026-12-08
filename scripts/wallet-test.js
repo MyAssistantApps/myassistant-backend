@@ -396,6 +396,88 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await assert.rejects(growth.startTrial(b), /not available/);
   });
 
+  // Review, 2026-12-08: trials started before the marks existed are not in
+  // wallet_trial_phones, and the marks were keyed with JWT_SECRET.
+  await test("the trial marks have their own key and are rebuilt from the ledger: an earlier trial still counts, and rotating JWT_SECRET changes nothing", async () => {
+    const saved = { own: process.env.PHONE_HASH_SECRET, jwt: process.env.JWT_SECRET };
+    try {
+      process.env.PHONE_HASH_SECRET = "p".repeat(64);
+      const h = growth._phoneHash("+919845012345");
+      process.env.JWT_SECRET = "rotated-" + "j".repeat(40);
+      assert.strictEqual(growth._phoneHash("+919845012345"), h, "the mark does not depend on JWT_SECRET");
+      assert.strictEqual(growth._phoneHash("+91 98450-12345"), h, "nor on how the number is written");
+      process.env.PHONE_HASH_SECRET = "q".repeat(64);
+      assert.notStrictEqual(growth._phoneHash("+919845012345"), h);
+      // A trial from before the marks: only its ledger row exists.
+      const early = await mk("trial-early");
+      await db.run("UPDATE users SET persona = 'doctor' WHERE id = $1", [early]);
+      const phone = (await db.one("SELECT phone_number FROM users WHERE id = $1", [early])).phone_number;
+      await db.run("INSERT INTO wallet_ledger (user_id, at, kind, credits, what, ref) VALUES ($1,$2,'grant',3000,'Professional plan, 7-day trial',$3)",
+        [early, Date.now() - 40 * 86_400_000, `trial-${early}`]);
+      await db.run("DELETE FROM wallet_trial_phones");
+      await db.run("DELETE FROM billing_settings WHERE key = 'trial_marks_key'");
+      assert.ok((await growth._rebuildTrialMarks()) >= 1);
+      assert.ok(await db.one("SELECT 1 FROM wallet_trial_phones WHERE phone_hash = $1", [growth._phoneHash(phone)]), "its number is marked now");
+      assert.strictEqual(await growth._rebuildTrialMarks(), 0, "once for this key");
+      // The number moves to a new account: no second trial.
+      await db.run("UPDATE users SET phone_number = NULL, phone_verified_at = NULL WHERE id = $1", [early]);
+      const next = await mk("trial-next");
+      await db.run("UPDATE users SET persona = 'doctor', phone_number = $2 WHERE id = $1", [next, phone]);
+      assert.strictEqual((await service.summary(next)).trial.available, false);
+      await assert.rejects(growth.startTrial(next), /not available/);
+      // The key is changed: the marks are rebuilt under the new one.
+      await db.run("UPDATE users SET phone_number = NULL WHERE id = $1", [next]);
+      await db.run("UPDATE users SET phone_number = $2, phone_verified_at = $3 WHERE id = $1", [early, phone, Date.now()]);
+      process.env.PHONE_HASH_SECRET = "r".repeat(64);
+      assert.ok((await growth._rebuildTrialMarks()) >= 1);
+      assert.ok(await db.one("SELECT 1 FROM wallet_trial_phones WHERE phone_hash = $1", [growth._phoneHash(phone)]), "marked under the new key");
+    } finally {
+      if (saved.own === undefined) delete process.env.PHONE_HASH_SECRET; else process.env.PHONE_HASH_SECRET = saved.own;
+      process.env.JWT_SECRET = saved.jwt;
+      await db.run("DELETE FROM billing_settings WHERE key = 'trial_marks_key'");
+      await growth._rebuildTrialMarks();
+    }
+  });
+
+  // Review, 2026-12-08: the paid plans' daily allowance went from 100 to
+  // 20/30/50 and applied at once to passes already paid for.
+  await test("a pass bought before 2026-12-09 keeps 100 a day until it ends; a new purchase gets the new allowance", async () => {
+    await db.run("DELETE FROM billing_settings"); await store.settings(true);
+    await store.setSetting("growth", { welcome: 0, streakStep: 0 });
+    env({ CREDITS: "enforce" });
+    const old = await mk("kept-plus");
+    // As it was bought before the release: the plan, no allowance recorded.
+    await store.setPlan(old, "plus", 1500, { what: "Plus plan, 30 days" });
+    assert.strictEqual((await db.one("SELECT plan_free_daily FROM wallets WHERE user_id = $1", [old])).plan_free_daily, null);
+    const lapsed = await mk("kept-lapsed");
+    await store.setPlan(lapsed, "pro", 5000, { what: "Pro plan, 30 days", now: Date.now() - 31 * 86_400_000 });
+    await store._keepPaidAllowances();
+    let s = await service.summary(old);
+    assert.deepStrictEqual([s.plan.id, s.credits.freeDaily, s.credits.free, s.credits.monthly], ["plus", 100, 100, 1500], "what was paid for");
+    // It is spent from, at the kept allowance.
+    await service.charge(old, 60, "test");
+    s = await service.summary(old);
+    assert.deepStrictEqual([s.credits.free, s.credits.monthly], [40, 1500]);
+    // Once only: a later run does not hand 100 a day to a new purchase.
+    const fresh = await mk("new-plus");
+    await store.setPlan(fresh, "plus", 2000, { what: "Plus plan, 30 days", freeDaily: 20 });
+    await store._keepPaidAllowances();
+    assert.strictEqual((await service.summary(fresh)).credits.freeDaily, 20);
+    // A pass that had already ended is simply Free.
+    assert.deepStrictEqual([(await service.summary(lapsed)).plan.id, (await service.summary(lapsed)).credits.freeDaily], ["free", 30]);
+    // When the kept pass ends: Free; bought again: the new allowance.
+    await db.run("UPDATE wallets SET period_end = $2 WHERE user_id = $1", [old, Date.now() - 1000]);
+    s = await service.summary(old);
+    assert.deepStrictEqual([s.plan.id, s.credits.freeDaily], ["free", 30]);
+    assert.strictEqual((await db.one("SELECT plan_free_daily FROM wallets WHERE user_id = $1", [old])).plan_free_daily, null);
+    await service.grant(old, { plan: "plus" });
+    s = await service.summary(old);
+    assert.deepStrictEqual([s.plan.id, s.credits.freeDaily, s.credits.monthly], ["plus", 20, 2000]);
+    // The plans on sale show the new allowances to everyone.
+    assert.deepStrictEqual(s.plans.filter((p) => p.pricePaise > 0).map((p) => p.freeDaily), [20, 30, 50]);
+    env({ CREDITS: "observe" });
+  });
+
   await test("coming back: a gift that grows with the days in a row, once a day, 100 more on day 7", async () => {
     await db.run("DELETE FROM billing_settings"); await store.settings(true);
     const u = await mk("streak");

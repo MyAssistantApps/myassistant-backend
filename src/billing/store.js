@@ -65,9 +65,33 @@ function migrate() {
       CREATE TABLE IF NOT EXISTS billing_settings (
         key TEXT PRIMARY KEY, value JSONB NOT NULL, updated_at BIGINT NOT NULL
       );
-    `).catch((e) => { migrated = null; throw e; });
+      -- THE DAILY ALLOWANCE THE PASS WAS BOUGHT WITH (review, 2026-12-08).
+      -- NULL follows today's plan table. Set when a plan starts, so a later
+      -- change of allowances never reaches into a pass already paid for.
+      ALTER TABLE wallets ADD COLUMN IF NOT EXISTS plan_free_daily INTEGER;
+    `).then(keepPaidAllowances).catch((e) => { migrated = null; throw e; });
   }
   return migrated;
+}
+
+/**
+ * EVERYONE WHO HAS ALREADY PAID KEEPS WHAT THEY PAID FOR. On 2026-12-09 the
+ * daily allowance of the paid plans went from 100 a day to 20, 30 and 50
+ * (with more in the month). A pass bought before that, the trial included,
+ * keeps 100 a day until its 30 days end; the new allowances begin with the
+ * next purchase. Once: the marker is a billing_settings row.
+ */
+const ALLOWANCE_BEFORE_2026_12_09 = 100;
+async function keepPaidAllowances() {
+  const now = Date.now();
+  const first = await one(
+    `INSERT INTO billing_settings (key, value, updated_at) VALUES ('kept_allowances_2026_12_09', 'true'::jsonb, $1)
+     ON CONFLICT (key) DO NOTHING RETURNING key`, [now]);
+  if (!first) return;
+  const n = await run(
+    `UPDATE wallets SET plan_free_daily = $1
+      WHERE plan <> 'free' AND period_end > $2 AND plan_free_daily IS NULL`, [ALLOWANCE_BEFORE_2026_12_09, now]);
+  if (n) console.log(`wallet: ${n} pass(es) bought before 2026-12-09 keep ${ALLOWANCE_BEFORE_2026_12_09} credits a day until they end`);
 }
 
 /** YYYY-MM-DD in India: the free allowance turns over at Indian midnight. */
@@ -87,7 +111,7 @@ async function get(userId, now = Date.now()) {
   await ensure(userId);
   // A plan whose period is over: the monthly pot lapses, the plan is free.
   await run(
-    `UPDATE wallets SET plan = 'free', monthly_left = 0, period_end = 0, updated_at = $2
+    `UPDATE wallets SET plan = 'free', monthly_left = 0, period_end = 0, plan_free_daily = NULL, updated_at = $2
       WHERE user_id = $1 AND plan <> 'free' AND period_end > 0 AND period_end <= $2`,
     [Number(userId), now]);
   await run(
@@ -148,16 +172,21 @@ async function addPack(userId, credits, { what = "", ref = null } = {}) {
 }
 
 /** Starts (or renews) a plan: its credits for [days], replacing what was left of the last month. */
-async function setPlan(userId, plan, credits, { days = 30, what = "", ref = null, now = Date.now() } = {}) {
+/**
+ * [freeDaily]: the plan's daily allowance as it stands at this purchase,
+ * kept with the pass until it ends (null: follow the plan table).
+ */
+async function setPlan(userId, plan, credits, { days = 30, what = "", ref = null, now = Date.now(), freeDaily = null } = {}) {
   await ensure(userId);
   return tx(async (c) => {
     if (ref) {
       const done = (await c.query("SELECT 1 FROM wallet_ledger WHERE ref = $1", [ref])).rows[0];
       if (done) return false;
     }
+    const daily = plan === "free" || freeDaily == null || !(Number(freeDaily) >= 0) ? null : Math.round(Number(freeDaily));
     await c.query(
-      `UPDATE wallets SET plan = $2, monthly_left = $3, period_end = $4, updated_at = $5 WHERE user_id = $1`,
-      [Number(userId), plan, Math.round(credits), plan === "free" ? 0 : now + days * 86_400_000, now]);
+      `UPDATE wallets SET plan = $2, monthly_left = $3, period_end = $4, updated_at = $5, plan_free_daily = $6 WHERE user_id = $1`,
+      [Number(userId), plan, Math.round(credits), plan === "free" ? 0 : now + days * 86_400_000, now, daily]);
     await note(c, userId, "grant", credits, what || `${plan} plan`, ref);
     return true;
   });
@@ -254,5 +283,6 @@ module.exports = {
   createOrder, attachOrder, failOrder, claimPaid, orderByProvider,
   claimPlayOrder, orderByToken, unclaimOrder,
   settings, setSetting, totals,
+  _keepPaidAllowances: keepPaidAllowances, ALLOWANCE_BEFORE_2026_12_09,
   USER_TABLES: [["wallets", "user_id"], ["wallet_ledger", "user_id"]],
 };

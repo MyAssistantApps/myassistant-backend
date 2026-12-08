@@ -238,6 +238,11 @@ function stable(cfg) {
   if (process.env.ALLOW_DEV_PHONE_VERIFY === "true") {
     console.log("  !!  ALLOW_DEV_PHONE_VERIFY=true in production: anyone can sign in as any number. Turn it off before a public release.");
   }
+  // The one-trial-per-phone marks are keyed with PHONE_HASH_SECRET; without
+  // it they hang on JWT_SECRET and are lost the day that is rotated.
+  if (!/^PHONE_HASH_SECRET=/m.test(fs.readFileSync(path.join(__dirname, "../deploy/docker-vps/production.flags"), "utf8"))) {
+    console.log("  !!  PHONE_HASH_SECRET is not in production.flags: set it on the server (openssl rand -hex 32) and list it there.");
+  }
   console.log(`production-config: ${passed} passed${failed ? `, ${failed} FAILED` : ""}`);
   // Windows can still hold a file the server just closed: retry, and never
   // let a leftover temp folder fail the run.
