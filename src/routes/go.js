@@ -1,8 +1,10 @@
 /**
  * GET /go           → { merchants:[{id,name,category,color,earns,cashback?}] }
- * GET /go/:id[?url=] → { url, tracked, cashback } — the partner link (or a
- *                     search on its own site) with our tracking, and the
- *                     click counted (affiliate_clicks). Each click has its
+ * GET /go/:id[?url=|?q=] → { url, tracked, cashback } — the partner link with
+ *                     our tracking, or a search on its own site when the
+ *                     link is not tracked through a network (a network is
+ *                     never handed a search: affiliate/merchants.js), and
+ *                     the click counted (affiliate_clicks). Each click has its
  *                     own id, carried on the link, so a purchase reported
  *                     later is matched to this user (cashback/, 2026-11-27).
  *                     cashback: true → the app must open THIS link, not the
@@ -84,8 +86,10 @@ router.get("/:id", async (req, res) => {
   if (!merchant) return res.status(404).json({ error: "unknown partner" });
   const cashback = require("../cashback/store");
   const clickId = cashback.newClickId();
-  // ?url= a search on the partner's own site (same host only).
-  const out = m.trackedUrl(merchant, req.query.url, { clickId });
+  // ?url= a search on the partner's own site (same host only), or ?q= the
+  // words to search there (Home's For You cards, 2026-12-07).
+  const target = req.query.url || (req.query.q ? m.searchUrl(merchant, String(req.query.q)) : null);
+  const out = m.trackedUrl(merchant, target, { clickId });
   const uid = Number(req.user?.sub);
   const userId = Number.isInteger(uid) && uid > 0 ? uid : null;
   cashback.recordClick({ userId, merchant: merchant.id, tracked: out.tracked, network: out.network, clickId })
@@ -95,7 +99,9 @@ router.get("/:id", async (req, res) => {
     const svc = require("../cashback/service");
     earns = userId != null && svc.eligible(merchant, (await cashback.rules()).get(merchant.id));
   } catch (_) { /* no promise of cashback when it cannot be checked */ }
-  res.json({ url: out.url, tracked: out.tracked, cashback: earns });
+  // landing "home": the link is tracked through a network, which is never
+  // given a search or a product page, so the store opens on its front page.
+  res.json({ url: out.url, tracked: out.tracked, cashback: earns, ...(out.landing ? { landing: out.landing } : {}) });
 });
 
 module.exports = router;

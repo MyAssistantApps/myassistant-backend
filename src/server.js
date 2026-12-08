@@ -315,6 +315,16 @@ app.use("/calls", appAuth, ...paidUploadLimit, require("./routes/calls").router)
 app.use("/contacts", appAuth, require("./routes/contacts"));
 
 // Privacy dashboard (F2): full data export + permanent account deletion.
+// THE PUBLIC LEGAL PAGES AT THEIR SHORT ADDRESSES, NO SIGN-IN (2026-12-08:
+// an affiliate network's reviewer opened /privacy and got 401). GET /privacy
+// itself is the policy; everything under it (/privacy/export, /privacy/prefs,
+// DELETE /privacy/account) stays the signed-in app's own API below.
+{
+  const legalPages = require("./routes/legal").pages;
+  app.get("/privacy", legalPages.privacy);
+  app.get("/terms", legalPages.terms);
+  app.get(["/affiliate-disclosure", "/disclosure"], legalPages.disclosure);
+}
 app.use("/privacy", appAuth, require("./routes/privacy"));
 
 // Google account link: Gmail + Calendar (read-only).
@@ -357,6 +367,8 @@ app.use("/finance", appAuth, require("./routes/finance").router);
 app.use("/brief", appAuth, require("./routes/brief"));
 // EVERYDAY SERVICES (2026-11-04): partner links with our affiliate tracking.
 app.use("/go", appAuth, require("./routes/go"));
+// OFFERS & SAVINGS (2026-12-06): consent, "what we know", Partner Offers.
+app.use("/offers", appAuth, perUserLimit, require("./offers/routes"));
 // Cashback (2026-11-27): the affiliate network's purchase reports come in
 // without a sign-in (a secret in the URL), the user's own view with one.
 // The wallet (2026-11-28): credits by plan, recharges, what things cost.
@@ -455,6 +467,8 @@ app.use("/studio", appAuth, perUserLimit, require("./routes/studio"));
 // for everyone. The pictures are public (Image.network sends no header).
 const quoteCards = require("./routes/quoteCards");
 app.use("/quote-cards/img", quoteCards.images);
+// Offer card photos (offers/images.js): public, nothing personal in them.
+app.use("/offer-img", require("./offers/images").router());
 app.use("/quote-cards", appAuth, posterLimit, quoteCards.router);
 // NOTIFICATIONS (2026-10-19): the phone asks what to do with each new
 // notification — reply, inform, remember or nothing (src/notify/triage.js).
@@ -668,6 +682,8 @@ require("./db")
 
     const server = app.listen(port, () => {
       console.log(`MYASSISTANT backend on :${port} (postgres ready)`);
+      // Purchases a network reported while a postback was lost (affiliate/reconcile).
+      if (process.env.NODE_ENV !== "test") require("./affiliate/reconcile").start();
       // Every voice's sample and opening, made ahead so no tap waits.
       if (require("./services/ai/openai").ready() && process.env.NODE_ENV !== "test") {
         setTimeout(() => require("./ai/liveVoices").warmAll().catch(() => {}), 5000).unref();

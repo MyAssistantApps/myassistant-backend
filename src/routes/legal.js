@@ -5,6 +5,12 @@
  *   GET /legal/delete-account   How to delete an account and its data,
  *                        with or without the app (the "account deletion
  *                        URL" Google Play's Data safety form asks for)
+ *   GET /legal/affiliate-disclosure   How we earn from store links
+ *
+ * The same pages answer at /privacy, /terms and /affiliate-disclosure
+ * (server.js), the addresses an affiliate network's reviewer types
+ * (2026-12-08: /privacy answered 401, because that path is also the
+ * signed-in app's data export and deletion API).
  *
  * Content is tailored to what the app ACTUALLY collects (voice, contacts,
  * location, documents, screen-time, finance ledger) and the rights the
@@ -14,7 +20,7 @@
  */
 const router = require("express").Router();
 
-const EFFECTIVE = "3 December 2026";
+const EFFECTIVE = "9 December 2026";
 const CONTACT = "myassistant658@gmail.com";
 const ENTITY = "MyAssistant";
 // The company that provides MyAssistant (the data fiduciary under the DPDP Act).
@@ -53,7 +59,7 @@ function shell(title, body) {
   <div class="brand">${ENTITY}</div>
   <h1>${title}</h1>
   <div class="meta">Effective: ${EFFECTIVE} · Contact: <a href="mailto:${CONTACT}">${CONTACT}</a></div>
-  <nav class="tabs"><a href="/legal/privacy">Privacy Policy</a><a href="/legal/terms">Terms &amp; Conditions</a><a href="/legal/delete-account">Delete Your Account</a></nav>
+  <nav class="tabs"><a href="/legal/privacy">Privacy Policy</a><a href="/legal/terms">Terms &amp; Conditions</a><a href="/legal/affiliate-disclosure">Affiliate Disclosure</a><a href="/legal/delete-account">Delete Your Account</a></nav>
 </header>
 ${body}
 <footer>© ${new Date().getFullYear()} ${COMPANY}. ${ENTITY} is a product of ${COMPANY}. Questions or requests: <a href="mailto:${CONTACT}">${CONTACT}</a>.</footer>
@@ -78,12 +84,14 @@ const PRIVACY = `
 <tr><td>Finance items you enter</td><td>EMIs, incomes and expenses you type or dictate, so the assistant can help you plan. We never connect to your bank and never see account credentials.</td></tr>
 <tr><td>Reminders, promises, personal facts, agent messages</td><td>The assistant's memory of what you asked it to remember and deliver.</td></tr>
 <tr><td>Device push token</td><td>To deliver notifications (e.g. a message from a family member's assistant).</td></tr>
+<tr><td>Offer interests</td><td>While Personalised Offers is on (it is off until you turn it on): things you are shopping for, learned from what you ask the assistant and add to your shopping list (for example "running shoes" or "a trip to Goa"), so we can pick Partner Offers for you. See section 2c.</td></tr>
 </table>
 
 <h2>2. What we do NOT do</h2>
 <ul>
 <li>We do not sell or rent your personal data to anyone.</li>
-<li>We do not show advertising and do not share data with advertisers or data brokers.</li>
+<li>We do not share your personal data with advertisers, affiliate networks or data brokers. Partner Offers (section 2c) are chosen on our own servers; stores only learn that a visit came from MyAssistant.</li>
+<li>We never use health, medicines, religion, caste, politics, sexuality, detailed finances or anything about children to choose offers, and we never personalise offers for medicines or insurance.</li>
 <li>We do not read your messages, files or location in the background. Data flows only when a feature you invoked needs it, apart from the contact upload you agreed to (section 1).</li>
 <li>We do not use your conversations, recordings, documents or connected apps to train AI models. Our team reviews conversations and recordings only if you turn on "Help improve the assistant".</li>
 </ul>
@@ -93,6 +101,17 @@ const PRIVACY = `
 
 <h2>2b. Public pages for professionals</h2>
 <p>Doctors, advocates and businesses can choose to publish a public page (name, practice or business name, address and map location, phone, photo, description and posts). Nothing is public until they publish it, and they can take it down at any time. Published pages can be found by other users nearby and by search engines. If you send a booking request from such a page, your name, phone number and message go only to that professional.</p>
+
+<h2>2c. Partner Offers and Personalised Offers</h2>
+<p>The app shows offers from partner stores, such as shopping, travel and gift stores. They are called <strong>Partner Offers</strong>, and the page where you choose a store says that we may earn a commission when you buy, at no extra cost to you (see the <a href="/legal/affiliate-disclosure">Affiliate Disclosure</a>). Paid placements in "Professionals near you" are marked <strong>Sponsored</strong>.</p>
+<p><strong>Personalised Offers is off until you turn it on</strong>, with one tap on your home screen or the switch under Offers &amp; Savings. While it is off, nothing you say or save is used to choose offers; suggestions follow only the gender on your profile. While it is on:</p>
+<ul>
+<li>We learn what you are shopping for from what you ask the assistant (for example "I want to buy running shoes") and from non-grocery items you add to your shopping list, and we use those interests, and the birthdays and anniversaries you asked the assistant to remember, to show offers on your home screen and under Offers &amp; Savings.</li>
+<li>The matching happens on our servers. When an offer opens through an affiliate network, the network receives the store's address and an anonymous click reference, so that a purchase can be reported to us, and nothing else: not your name, phone number, email, interests or what you were looking for. Links to medicine, health and insurance partners are never opened on a search through a network. The store you open sees what you do on its own site, as on any visit.</li>
+<li>Your daily briefing may include one Partner Offer a day, always introduced as a partner offer.</li>
+<li>Every interest we use is listed under Offers &amp; Savings, where you can delete any of them. An interest you delete is not learned again.</li>
+<li>Turning it off deletes your offer interests straight away. Each change you make, and the notice you saw, is recorded.</li>
+</ul>
 
 <h2>3. Processors we rely on</h2>
 <p>MyAssistant uses a small number of service providers to function. They receive only what the feature requires, and only to provide the service to you:</p>
@@ -106,7 +125,7 @@ const PRIVACY = `
 <tr><td>Maps, weather and search (OpenStreetMap Nominatim, Google Maps geocoding, Open-Meteo, Brave Search, SerpAPI)</td><td>Your approximate location or the place you name, and your search query, to find places, weather, news and answers. Your name and account are not sent.</td></tr>
 <tr><td>Market and news data (Yahoo Finance, Google News)</td><td>Market prices and headlines. Only the query is sent.</td></tr>
 <tr><td>Razorpay (payments)</td><td>Processing payments you make, if paid features are offered outside Google Play.</td></tr>
-<tr><td>Shopping partners and affiliate networks (Amazon Associates, Cuelinks and the stores they serve)</td><td>When you open a store link from the app, the store and the network see that the visit came from MyAssistant and may pay us a commission on purchases. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
+<tr><td>Shopping partners and affiliate networks (such as Amazon Associates, Cuelinks, Admitad, vCommission, Involve Asia, INRDeals, Impact and Awin, and the stores they serve)</td><td>When you open a store link or a Partner Offer from the app, the store and the network see that the visit came from MyAssistant, with an anonymous click reference, and may pay us a commission on purchases. They do not receive your name, contact details or interests. If cashback is offered, a purchase reference and the UPI ID you give for payouts are used to pay you.</td></tr>
 </table>
 
 <h2>4. Storage and security</h2>
@@ -165,7 +184,7 @@ const TERMS = `
 <p>Documents, notes, finance entries and other content you save remain yours. You grant us only the licence needed to store and process them to provide the service to you. Images and drafts the assistant generates for you are yours to use; you are responsible for how you use them.</p>
 
 <h2>7. Fees and shopping links</h2>
-<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links in the app may earn us a commission from the store at no extra cost to you. As an Amazon Associate, we earn from qualifying purchases.</p>
+<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links and offers marked Partner Offer may earn us a commission from the store at no extra cost to you; listings marked Sponsored are paid placements. Offers, prices and cashback are set by the stores and may change; the store is responsible for what it sells.{{AMAZON}}</p>
 
 <h2>8. Liability</h2>
 <p>The service is provided "as is". To the maximum extent permitted by law, ${ENTITY} is not liable for indirect or consequential losses, or for outcomes of acting on AI-generated output contrary to Section 3. Our total liability for any claim is limited to the amount you paid us in the 12 months before the claim (or ₹1,000 if you paid nothing). Nothing in these terms limits liability that cannot be limited under law.</p>
@@ -180,22 +199,77 @@ const TERMS = `
 <p>Questions and grievances: <a href="mailto:${CONTACT}">${CONTACT}</a>. Grievances are acknowledged within 48 hours and resolved within 30 days, per applicable Indian IT rules.</p>
 `;
 
-router.get("/privacy", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
+const CSP = "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;";
+
+function privacyPage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
   // The first line of §2a follows the server's default for people who
   // have not chosen yet (users/helpImprove.js).
   const on = require("../users/helpImprove").policy() === "on";
   res.send(shell("Privacy Policy", PRIVACY.replace("{{HELP_DEFAULT}}", on
     ? "This setting is on unless you turn it off."
     : "This setting is off unless you turn it on.")));
-});
+}
 
-router.get("/terms", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
-  res.send(shell("Terms & Conditions", TERMS));
-});
+function termsPage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
+  // Said only while Amazon links carry our Associates tag (AMAZON_MODE).
+  const amazon = require("../affiliate/merchants").amazonMode() === "commission";
+  res.send(shell("Terms & Conditions",
+    TERMS.replace("{{AMAZON}}", amazon ? " As an Amazon Associate, we earn from qualifying purchases." : "")));
+}
+
+// HOW WE EARN FROM STORE LINKS (2026-12-08): the page affiliate networks
+// ask for when they review an application. It says only what the server
+// does: affiliate/merchants.js (who we earn on), cashback/service.js (who
+// gets the commission) and offers/ (what is used to choose an offer). The
+// Amazon sentence appears only while Amazon links carry our tag.
+function disclosure() {
+  const amazon = require("../affiliate/merchants").amazonMode() === "commission";
+  const cashback = require("../cashback/service").cfg;
+  const share = cashback.sharePct();
+  return `
+<p>${ENTITY} helps you find and open shops, travel sites and other services. Some of those links are affiliate links. This page explains what that means.</p>
+
+<h2>1. We may earn a commission</h2>
+<p>When you open a partner store from ${ENTITY} and buy something there, the store or its affiliate network may pay us a commission. It does not change the price you pay. The page where you choose a store says this before you leave the app, and offers shown under Offers &amp; Savings are called Partner Offers.</p>
+${amazon ? "<p>As an Amazon Associate, we earn from qualifying purchases.</p>" : ""}
+
+<h2>2. Networks we work with</h2>
+<p>Links may be tracked through affiliate networks such as Cuelinks, Admitad, vCommission, Involve Asia, INRDeals, Impact and Awin, or through a store's own partner programme. A store appears in the app whether or not it pays us; where we earn nothing, its link is an ordinary link.</p>
+
+<h2>3. What the store and the network learn</h2>
+<ul>
+<li>That the visit came from ${ENTITY}, and an anonymous click reference, so that a purchase can be reported back to us.</li>
+<li>They do not receive your name, phone number, email address or the interests we hold about you.</li>
+<li>Links to medicines, health and insurance partners are never opened on a search through an affiliate network.</li>
+<li>Once you are on a store's site or app, what you search for and buy there is between you and the store, under its own privacy policy.</li>
+</ul>
+
+<h2>4. Cashback</h2>
+<p>${cashback.on()
+    ? `Where cashback is shown for a store, ${share === 100 ? "the whole" : `${share}% of the`} commission we receive on your purchase is credited to you once the store confirms it. The store decides whether a purchase qualifies, and returned or cancelled orders do not.`
+    : "Cashback is not offered at present. If it is introduced, the app will show the rate for each store before you buy."} Amazon purchases never earn cashback.</p>
+
+<h2>5. How offers are chosen</h2>
+<p>Suggestions on your home screen start from the gender on your profile. Personalised Offers, which uses what you are shopping for and the dates you asked the assistant to remember, works only while its switch under Offers &amp; Savings is on, and you can turn it off at any time; the details are in the <a href="/legal/privacy">Privacy Policy</a>, section 2c. We never choose offers from health, religion, money or family details. A store paying us does not change the assistant's answers to your questions.</p>
+
+<h2>6. Sponsored listings</h2>
+<p>Paid placements in "Professionals near you" are marked <strong>Sponsored</strong>.</p>
+
+<h2>7. Prices and responsibility</h2>
+<p>Prices, offers and stock are set by each store and can change. The store is responsible for what it sells, for delivery and for returns.</p>
+`;
+}
+
+function disclosurePage(_req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
+  res.send(shell("Affiliate Disclosure", disclosure()));
+}
+
+router.get("/privacy", privacyPage);
+router.get("/terms", termsPage);
+router.get("/affiliate-disclosure", disclosurePage);
 
 // What a person sees who wants their account gone and may no longer have
 // the app (2026-11-25). Google Play requires this page to be public; it
@@ -237,11 +311,12 @@ const DELETE_ACCOUNT = `
 `;
 
 router.get("/delete-account", (_req, res) => {
-  res.setHeader("Content-Security-Policy",
-    "default-src 'self'; style-src 'unsafe-inline' https:; font-src https: data:;");
+  res.setHeader("Content-Security-Policy", CSP);
   res.send(shell("Delete Your Account", DELETE_ACCOUNT));
 });
 
 router.get("/", (_req, res) => res.redirect("/legal/privacy"));
 
 module.exports = router;
+module.exports.pages = { privacy: privacyPage, terms: termsPage, disclosure: disclosurePage };
+

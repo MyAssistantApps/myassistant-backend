@@ -269,6 +269,8 @@ function card(req, l, posts = []) {
     photoUrl: l.hasPhoto ? `${baseUrl(req)}/p/${l.slug}/photo?v=${l.updatedAt}` : null,
     url: `${baseUrl(req)}/p/${l.slug}`,
     distanceKm: l.distanceKm == null ? null : Math.round(l.distanceKm * 10) / 10,
+    // Paid placement: the app must show the word Sponsored on this card.
+    sponsored: Boolean(l.sponsored),
     posts,
   };
 }

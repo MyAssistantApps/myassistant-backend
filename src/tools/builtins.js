@@ -6122,11 +6122,11 @@ function registerBuiltins() {
         };
       }
 
-      const link = deeplinks.shop({
-        provider: args.service,
-        query: args.query,
-        platform: ctx.platform,
-      });
+      // Our affiliate tracking on the link when we earn on the store
+      // (affiliate/wrap.js); a tracked link opens as https, not intent://.
+      const link = await require("../affiliate/wrap").wrapLink(
+        (platform) => deeplinks.shop({ provider: args.service, query: args.query, platform }),
+        { userId: ctx.userId, platform: ctx.platform });
       if (!link) return { ok: false, error: `I can't open ${args.service}.` };
 
       return {
@@ -7933,12 +7933,9 @@ function registerBuiltins() {
         confirm: args.confirm_total });
       if (placed) return placed;
       const provider = args.provider || "swiggy";
-      const link = deeplinks.food({
-        provider,
-        dish: args.dish,
-        restaurant: args.restaurant,
-        platform: ctx.platform,
-      });
+      const link = await require("../affiliate/wrap").wrapLink(
+        (platform) => deeplinks.food({ provider, dish: args.dish, restaurant: args.restaurant, platform }),
+        { userId: ctx.userId, platform: ctx.platform });
       const what = args.restaurant || args.dish;
 
       if (!ctx.userId) {
@@ -8003,7 +8000,9 @@ function registerBuiltins() {
       if (!items.length) return { ok: false, needsArgs: ["items"] };
       const placed = await placeOrder(ctx, { kind: "grocery", items, confirm: args.confirm_total });
       if (placed) return placed;
-      const link = require("../fulfillment/deeplinks").shop({ provider: "blinkit", query: items.join(" "), platform: ctx.platform });
+      const link = await require("../affiliate/wrap").wrapLink(
+        (platform) => require("../fulfillment/deeplinks").shop({ provider: "blinkit", query: items.join(" "), platform }),
+        { userId: ctx.userId, platform: ctx.platform });
       return { ok: true, deviceAction: { type: "open_url", url: link.url },
         speak: `Opening Blinkit with ${items.join(", ")} searched; choose and pay there.` };
     },
@@ -8031,7 +8030,8 @@ function registerBuiltins() {
       if (!items.length) return { ok: false, needsArgs: ["items"] };
       const placed = await placeOrder(ctx, { kind: "medicine", items, confirm: args.confirm_total });
       if (placed) return placed;
-      const url = `https://www.1mg.com/search/all?name=${encodeURIComponent(items.join(" "))}`;
+      const { url } = await require("../affiliate/wrap").wrap(
+        `https://www.1mg.com/search/all?name=${encodeURIComponent(items.join(" "))}`, { userId: ctx.userId });
       return { ok: true, deviceAction: { type: "open_url", url },
         speak: `Opening Tata 1mg with ${items.join(", ")} searched. Prescription medicines will need your prescription.` };
     },
@@ -8204,15 +8204,9 @@ function registerBuiltins() {
           pickupLng = from.lng;
         }
       }
-      const link = deeplinks.ride({
-        provider,
-        destination: resolvedName,
-        lat,
-        lng,
-        pickupLat,
-        pickupLng,
-        platform: ctx.platform,
-      });
+      const link = await require("../affiliate/wrap").wrapLink(
+        (platform) => deeplinks.ride({ provider, destination: resolvedName, lat, lng, pickupLat, pickupLng, platform }),
+        { userId: ctx.userId, platform: ctx.platform });
 
       if (!ctx.userId) {
         return { ok: true, deviceAction: { type: "open_url", url: link.url },
@@ -8256,7 +8250,9 @@ function registerBuiltins() {
       const deeplinks = require("../fulfillment/deeplinks");
       const fulfil = require("../fulfillment/service");
       const city = args.city || ctx.city || null;
-      const link = deeplinks.movie({ title: args.title, city, platform: ctx.platform });
+      const link = await require("../affiliate/wrap").wrapLink(
+        (platform) => deeplinks.movie({ title: args.title, city, platform }),
+        { userId: ctx.userId, platform: ctx.platform });
       const what = args.title || (city ? `films in ${city}` : null);
 
       if (!ctx.userId) {
@@ -9598,6 +9594,9 @@ function registerBuiltins() {
   // "Play my morning" and meeting prep (2026-09-30): play_daily_brief and
   // prepare_meeting — src/meetings/tools.js.
   require("../meetings/tools").registerBriefMeetingTools(registry);
+
+  // Offers & Savings (2026-12-06): my_offers, save_offer_interest — src/offers/tools.js.
+  require("../offers/tools").registerOfferTools(registry);
 }
 
 /** "in 2 hours", "tomorrow", "on Friday" — spoken, not ISO. */

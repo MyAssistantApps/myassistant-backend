@@ -52,6 +52,30 @@ async function waitForBoot() {
   }
   console.log("✓ legal pages render");
 
+  // The short addresses an affiliate network's reviewer opens (2026-12-08:
+  // /privacy answered 401). Public, and the same pages.
+  for (const [p, title] of [["/privacy", "Privacy Policy"], ["/terms", "Terms & Conditions"],
+    ["/affiliate-disclosure", "Affiliate Disclosure"], ["/disclosure", "Affiliate Disclosure"],
+    ["/legal/affiliate-disclosure", "Affiliate Disclosure"]]) {
+    const r = await get(p);
+    if (r.status !== 200 || !r.text.includes(`<h1>${title}</h1>`)) {
+      throw new Error(`${p} → ${r.status} (expected the public ${title} page)`);
+    }
+  }
+  const disclosure = (await get("/affiliate-disclosure")).text;
+  if (!/may pay us a commission/.test(disclosure) || !/do not receive your name/.test(disclosure)) {
+    throw new Error("the affiliate disclosure does not say what it must");
+  }
+  if (/Amazon Associate/.test(disclosure) && String(process.env.AMAZON_MODE || "off") !== "commission") {
+    throw new Error("the Amazon Associates sentence is shown while Amazon links carry no tag");
+  }
+  // ...while the signed-in app's privacy API under the same path stays closed.
+  for (const p of ["/privacy/export", "/privacy/prefs"]) {
+    const r = await get(p);
+    if (r.status !== 401) throw new Error(`${p} → ${r.status} without credentials (expected 401)`);
+  }
+  console.log("✓ /privacy, /terms and /affiliate-disclosure are public; the privacy API is not");
+
   const guarded = await get("/brief");
   if (guarded.status === 200) {
     throw new Error("/brief served without credentials — auth guard broken");
