@@ -59,7 +59,9 @@ const FOR_WHOM = {
 
 /** What the picture should show, by kind: a product, a place or a gift. */
 function promptFor(item, topic, g = "u") {
-  const what = norm(item);
+  // Readable words for the description ("a pair of men's sneakers"); the
+  // file name still comes from the normalised words (keyOf).
+  const what = String(item || "").replace(/[^A-Za-z0-9.,:'& -]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120).toLowerCase();
   const who = FOR_WHOM[g] || "";
   if (topic === "travel") {
     return `A beautiful, bright travel photograph of ${what}, a famous scenic view, golden hour, ` +
@@ -72,7 +74,7 @@ function promptFor(item, topic, g = "u") {
   if (topic === "movies") {
     return `A cinematic photo of ${what}: a cinema hall with warm lights and a big screen, no text, no logo.`;
   }
-  return `A professional e-commerce studio product photograph of ${what}: one ${what}, centred, ` +
+  return `A professional e-commerce studio product photograph of ${what}, the product alone, centred, ` +
     "on a clean light grey seamless background with a soft shadow, sharp focus, true colours, " +
     "no people, no hands, no text, no logo, no brand name, no watermark." + who;
 }

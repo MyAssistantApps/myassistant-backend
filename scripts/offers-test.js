@@ -351,7 +351,7 @@ async function test(name, fn) {
     await images._idle();
     const ac = () => made.filter((p) => /1\.5 ton ac/.test(p)).length;
     assert.strictEqual(ac(), 1);
-    assert.match(made[0], /product photograph of 1\.5 ton ac/);
+    assert.match(made[0], /product photograph of 1\.5 ton ac, the product alone/);
     assert.match(made[0], /no people/);
     const o = (await engine.forUser(u)).offers[0];
     assert.match(o.image, /^\/offer-img\/[a-f0-9]{24}\.jpg$/, "the address is a hash, nothing readable");
