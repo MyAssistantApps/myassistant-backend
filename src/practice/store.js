@@ -175,6 +175,12 @@ async function markCalled(recallId) {
   )) > 0;
 }
 
+/** Gives the claim back: nothing was dialled, the next sweep may try again. */
+async function unmarkCalled(recallId) {
+  await migrate();
+  return (await run("UPDATE client_recalls SET called_at = 0 WHERE id = $1", [Number(recallId)])) > 0;
+}
+
 async function removeForClient(userId, clientId) {
   await migrate();
   await run("DELETE FROM client_recalls WHERE user_id = $1 AND client_id = $2", [userId, Number(clientId)]);
@@ -239,7 +245,7 @@ module.exports = {
   migrate,
   createRecall, setReminderId, listRecalls, listRecallsDetailed, getRecall,
   nextRecallFor, closeRecall,
-  recallsNeedingCall, markCalled, removeForClient,
+  recallsNeedingCall, markCalled, unmarkCalled, removeForClient,
   addLedger, balanceOf, pendingDues,
   recallToClient,
 };

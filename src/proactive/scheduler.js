@@ -475,6 +475,58 @@ async function sweepFares() {
  * a crashing call can never become a redial loop; the real result lands
  * in task_outcomes via the telephony webhooks.
  */
+/**
+ * A REMINDER CALL THAT WAS NOT PLACED IS NEVER SILENT (review, 2026-12-08).
+ *
+ * Each reminder is claimed before its call starts, so two sweeps never ring
+ * a patient twice. The claim used to stand whatever happened next: a call
+ * refused before anything was dialled (the account's phone not verified,
+ * the day's allowance used) left the reminder marked done, the patient
+ * unphoned and the professional none the wiser.
+ *
+ *  - Refused BEFORE dialling: the claim is given back ([release]), so the
+ *    next sweep tries again for as long as the reminder is due.
+ *  - Whatever the reason, the professional is told, once for that reminder:
+ *    a notification, and a failed row under Calls.
+ */
+const remindersTold = new Set();
+const NOT_DIALLED = (e) => Boolean(e) && (e.code === "quota" ||
+  (e.code === "failed" && (e.reason === "plan" || e.reason === "caller_rejected")));
+
+async function reminderNotPlaced({ userId, kind, id, who, what, error, release }) {
+  if (NOT_DIALLED(error) && release) {
+    await release().catch((e) => console.error(`${kind} reminder ${id}: the claim could not be given back:`, e.message));
+  }
+  const key = `${kind}:${id}`;
+  if (remindersTold.has(key)) return;
+  if (remindersTold.size > 5000) remindersTold.clear();
+  remindersTold.add(key);
+  const why = error && error.reason === "caller_rejected" ? "your own phone number is not verified yet"
+    : error && error.code === "quota" ? "today's allowance of reminder calls has been used"
+    : error && error.code === "bad_number" ? "their phone number is not one we can call"
+    : "the call could not be started";
+  const person = String(who || "").trim() || "your client";
+  try {
+    const outcomes = require("../outcomes/store");
+    // A "failed" start has already left (and settled) its own Calls row.
+    if (!(error && error.code === "failed")) {
+      const row = await outcomes.create(userId, {
+        kind: "agent_call", target: person, detail: `${what} reminder`, status: "failed", path: "relay" });
+      if (row) await outcomes.update(userId, row.id, { status: "failed", reason: why });
+    }
+  } catch (_) { /* the notification below still goes */ }
+  try {
+    const u = await require("../db").one("SELECT fcm_token FROM users WHERE id = $1", [Number(userId)]);
+    if (u && u.fcm_token) {
+      await push.sendNotification(u.fcm_token, "Reminder Call Not Placed",
+        `The reminder call to ${person} about their ${what} was not placed: ${why}. Please call them yourself.`,
+        { kind: "reminder_call_failed" });
+    }
+  } catch (e) {
+    console.error(`${kind} reminder ${id}: the professional could not be told:`, e.message);
+  }
+}
+
 async function sweepPatientRecalls() {
   const agentCall = require("../agents/agentCall");
   if (!agentCall.enabled()) return;
@@ -518,16 +570,9 @@ async function sweepPatientRecalls() {
       // Ids, never names: a patient's or client's name does not belong in a log (2026-11-25).
       console.log(`recall: calling for user ${r.user_id} (recall ${r.id})`);
     } catch (e) {
-      // A "failed" start already left (and settled) its own row.
-      if (e?.code !== "failed") {
-        outcomes.create(r.user_id, {
-          kind: "agent_call", target: r.client_name,
-          detail: `recall reminder: ${r.note || "appointment"}`, status: "failed", path: "relay",
-        }).then((row) => row && outcomes.update(r.user_id, row.id, {
-          status: "failed", reason: String(e?.message || e?.code || "could not start the call"),
-        })).catch(() => {});
-      }
       console.error(`recall call (recall ${r.id}) failed to start:`, e?.message || e?.code);
+      await reminderNotPlaced({ userId: r.user_id, kind: "recall", id: r.id, who: r.client_name,
+        what: r.note ? `appointment for ${r.note}` : "appointment", error: e, release: () => practice.unmarkCalled(r.id) });
     }
   }
   return placed;
@@ -593,6 +638,8 @@ async function sweepAppointmentReminders() {
       console.log(`appointment: reminding for user ${a.user_id} (appt ${a.id})`);
     } catch (e) {
       console.error(`appointment reminder (appt ${a.id}) failed:`, e?.message || e?.code);
+      await reminderNotPlaced({ userId: a.user_id, kind: "appointment", id: a.id, who: a.patient_name,
+        what: "appointment", error: e, release: () => clinic.unmarkReminded(a.id) });
     }
   }
 }
@@ -638,6 +685,8 @@ async function sweepHearingReminders() {
       console.log(`hearing: reminding for user ${h.user_id} (hearing ${h.id})`);
     } catch (e) {
       console.error(`hearing reminder (hearing ${h.id}) failed:`, e?.message || e?.code);
+      await reminderNotPlaced({ userId: h.user_id, kind: "hearing", id: h.id, who: h.client_name,
+        what: "hearing", error: e, release: () => pro.unmarkHearingReminded(h.id) });
     }
   }
 }
@@ -719,7 +768,8 @@ function stop() {
 
 module.exports = {
   start, stop, sweep,
-  sweepCommitments, sweepPatientRecalls, sweepMeetings, sweepFares, sweepMorningBriefs,
+  sweepCommitments, sweepPatientRecalls, sweepAppointmentReminders, sweepHearingReminders, sweepMeetings, sweepFares, sweepMorningBriefs,
+  _remindersTold: remindersTold,
   sweepPersonDates, sweepMomentum, everyUser,
   buildBrief, morningBody,
   inQuietHours, localHour, reminderCallHours,

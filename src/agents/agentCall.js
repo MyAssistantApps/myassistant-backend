@@ -1042,7 +1042,12 @@ async function start({ userId, userName, toNumber, contactName, task, lang, self
   }
   // Paid plans only (owner, 2026-12-08), on the server: only the wallet's
   // "enforce" mode ever says no.
-  if (userId) {
+  // NEVER A REMINDER THE PROFESSIONAL SET UP (review, 2026-12-08). The
+  // clinic's appointment and recall calls and the advocate's hearing calls
+  // (system: true) are claimed before they are placed, once, so a refusal
+  // here meant the patient was simply never phoned and nobody was told.
+  // They have their own daily allowance below; the wallet does not stop them.
+  if (userId && !system) {
     const may = await require("../billing/service").allowed(userId, "call").catch(() => ({ ok: true }));
     if (!may.ok) throw { code: "failed", reason: "plan", message: may.message };
   }

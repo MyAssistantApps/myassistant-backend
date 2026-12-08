@@ -271,6 +271,12 @@ async function markHearingReminded(id) {
   return n > 0;
 }
 
+/** Gives the claim back: nothing was dialled, the next sweep may try again. */
+async function unmarkHearingReminded(id) {
+  await migrate();
+  return (await run("UPDATE pro_hearings SET reminded_at = 0 WHERE id = $1", [Number(id)])) > 0;
+}
+
 /* ================================================================== */
 /* Invoices + quotes (business; advocates may bill too)                */
 /* ================================================================== */
@@ -485,7 +491,7 @@ const USER_TABLES = [
 module.exports = {
   migrate, USER_TABLES, STAGES,
   listCases, getCase, createCase, updateCase,
-  addHearing, listHearings, updateHearing, hearingsNeedingReminder, markHearingReminded,
+  addHearing, listHearings, updateHearing, hearingsNeedingReminder, markHearingReminded, unmarkHearingReminded,
   computeTotals, createInvoice, getInvoiceRow, listInvoices, setInvoiceFields, invoiceShape, onPaymentPaid,
   listLeads, createLead, updateLead, leadShape,
   toPaise, toRupees,

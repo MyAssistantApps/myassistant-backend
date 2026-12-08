@@ -327,6 +327,98 @@ function stubRuntime(reply = "Done.", impl = null) {
     }
   });
 
+  // Review, 2026-12-08: the wallet's "paid plans only" check ran for the
+  // clinic's own reminder calls too, after the reminder was already marked
+  // done: the patient was never phoned, it was never tried again, and
+  // nobody was told.
+  await atest("a professional's reminder call is not gated by the wallet; one that cannot be placed gives its claim back and tells them once", async () => {
+    const hours = process.env.REMINDER_CALL_HOURS;
+    process.env.REMINDER_CALL_HOURS = "0-24";
+    const saved = { CREDITS: process.env.CREDITS, SYS: process.env.AGENT_CALL_SYSTEM_DAILY_LIMIT, REQ: process.env.AGENT_CALL_REQUIRE_VERIFIED };
+    const TELEPHONY = { BOLNA_API_KEY: "test-key", BOLNA_FROM_NUMBER: "+910000000000", BOLNA_AGENT_ID: "agent", PUBLIC_BASE_URL: "https://example.test" };
+    const realSend = push.sendNotification;
+    const pushes = [];
+    push.sendNotification = async (token, title, body, data) => { pushes.push({ token, title, body, data }); return true; };
+    try {
+      const doc = await db.createUser({ email: `clinic-free-${Date.now()}@example.com`, name: "Dr Free", provider: "email" });
+      await db.run("UPDATE users SET fcm_token = 'tok-doc', phone_number = $2, phone_verified_at = $3, phone_verified_method = 'code' WHERE id = $1",
+        [doc.id, `+9198${String(Date.now()).slice(-8)}`, Date.now()]);
+      // THE WALLET. Enforce mode, a Free account: a call the person asks
+      // for is refused as before; the clinic's reminder is not.
+      process.env.CREDITS = "enforce";
+      process.env.AGENT_CALL_REQUIRE_VERIFIED = "on";
+      // Telephony counts as set up; neither call below gets as far as dialling.
+      for (const [k, v] of Object.entries(TELEPHONY)) { saved[k] = process.env[k]; process.env[k] = v; }
+      await require("../src/billing/store").migrate();
+      const asked = await realAgent.start({ userId: doc.id, toNumber: "+919812345678", contactName: "Ramesh", task: "say hello" })
+        .then(() => null, (e) => e);
+      assert.deepStrictEqual([asked && asked.code, asked && asked.reason], ["failed", "plan"]);
+      // With the reminder allowance at zero the reminder stops at the NEXT
+      // check, so nothing is dialled here; it got past the wallet.
+      process.env.AGENT_CALL_SYSTEM_DAILY_LIMIT = "0";
+      const reminder = await realAgent.start({ userId: doc.id, toNumber: "+919812345678", contactName: "Ramesh", task: "remind", system: true })
+        .then(() => null, (e) => e);
+      assert.strictEqual(reminder && reminder.code, "quota", `the wallet stopped a reminder: ${JSON.stringify(reminder)}`);
+
+      // THE SWEEP. An appointment due for its reminder; the call is refused
+      // before dialling (the day's allowance, as above).
+      const clinic = require("../src/clinic/store");
+      await clinic.migrate();
+      const appt = await db.one(
+        `INSERT INTO clinic_appointments (user_id, patient_name, patient_phone, starts_at, status, created_at, updated_at)
+         VALUES ($1,'Ramesh Patient','+919812345678',$2,'booked',$3,$3) RETURNING id`,
+        [doc.id, Date.now() + 3 * 3600_000, Date.now()]);
+      const due = { id: appt.id, user_id: doc.id, patient_name: "Ramesh Patient", patient_phone: "+919812345678",
+        starts_at: Date.now() + 3 * 3600_000, doctor_name: "Dr Free" };
+      const realNeeding = clinic.appointmentsNeedingReminder;
+      clinic.appointmentsNeedingReminder = async () => [due];
+      agent.enabled = () => true;
+      const dialled = [];
+      agent.start = async (a) => { dialled.push(a); throw { code: "quota" }; };
+      scheduler._remindersTold.clear();
+      try {
+        await scheduler.sweepAppointmentReminders();
+        let row = await db.one("SELECT reminded_at FROM clinic_appointments WHERE id = $1", [appt.id]);
+        assert.strictEqual(Number(row.reminded_at), 0, "the claim was given back: it will be tried again");
+        assert.strictEqual(pushes.length, 1, "the doctor is told");
+        assert.strictEqual(pushes[0].token, "tok-doc");
+        assert.strictEqual(pushes[0].title, "Reminder Call Not Placed");
+        assert.match(pushes[0].body, /Ramesh Patient.*was not placed: today's allowance of reminder calls has been used\. Please call them yourself\./);
+        const filed = await db.query("SELECT status, reason FROM task_outcomes WHERE user_id = $1 AND kind = 'agent_call'", [doc.id]);
+        assert.deepStrictEqual(filed.map((f) => f.status), ["failed"], "and it shows under Calls as not placed");
+        // The next sweep tries again; the doctor is not told a second time.
+        await scheduler.sweepAppointmentReminders();
+        assert.strictEqual(dialled.length, 2, "tried again");
+        assert.strictEqual(pushes.length, 1, "told once");
+        // Then it goes through: claimed, and that is the end of it.
+        agent.start = async (a) => { dialled.push(a); return { id: "ok" }; };
+        await scheduler.sweepAppointmentReminders();
+        row = await db.one("SELECT reminded_at FROM clinic_appointments WHERE id = $1", [appt.id]);
+        assert.ok(Number(row.reminded_at) > 0, "reminded");
+        assert.strictEqual(dialled[2].system, true, "placed as the clinic's own reminder");
+        // A number that can never be called is not tried for ever: told, and left claimed.
+        await db.run("UPDATE clinic_appointments SET reminded_at = 0 WHERE id = $1", [appt.id]);
+        scheduler._remindersTold.clear();
+        agent.start = async () => { throw { code: "bad_number" }; };
+        await scheduler.sweepAppointmentReminders();
+        row = await db.one("SELECT reminded_at FROM clinic_appointments WHERE id = $1", [appt.id]);
+        assert.ok(Number(row.reminded_at) > 0);
+        assert.match(pushes[pushes.length - 1].body, /their phone number is not one we can call/);
+      } finally {
+        clinic.appointmentsNeedingReminder = realNeeding;
+      }
+    } finally {
+      agent.enabled = realAgent.enabled;
+      agent.start = realAgent.start;
+      push.sendNotification = realSend;
+      for (const [k, name] of [["CREDITS", "CREDITS"], ["SYS", "AGENT_CALL_SYSTEM_DAILY_LIMIT"], ["REQ", "AGENT_CALL_REQUIRE_VERIFIED"],
+        ...Object.keys(TELEPHONY).map((x) => [x, x])]) {
+        if (saved[k] === undefined) delete process.env[name]; else process.env[name] = saved[k];
+      }
+      if (hours === undefined) delete process.env.REMINDER_CALL_HOURS; else process.env.REMINDER_CALL_HOURS = hours;
+    }
+  });
+
   console.log("\nscheduled work outlasts a busy model");
 
   // PRODUCTION, 2026-09-25: all seven scheduled tasks that evening ended

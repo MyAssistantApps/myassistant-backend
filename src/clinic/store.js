@@ -434,12 +434,18 @@ async function markReminded(id) {
   return n > 0;
 }
 
+/** Gives the claim back: nothing was dialled, the next sweep may try again. */
+async function unmarkReminded(id) {
+  await migrate();
+  return (await run("UPDATE clinic_appointments SET reminded_at = 0 WHERE id = $1", [Number(id)])) > 0;
+}
+
 module.exports = {
   migrate, DEFAULT_HOURS, DAYS,
   cleanHours, parseHours, describeHours, toMin,
   localMidnight, freeSlots, slotsFor, nextFreeSlots,
   getProfile, saveProfile,
   apptShape, listAppointments, createAppointment, getAppointment, updateAppointment, ensurePatient,
-  appointmentsNeedingReminder, markReminded,
+  appointmentsNeedingReminder, markReminded, unmarkReminded,
   SlotTakenError, ACTIVE,
 };
