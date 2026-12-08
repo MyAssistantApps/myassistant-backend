@@ -223,7 +223,7 @@ function termsPage(_req, res) {
 // Amazon sentence appears only while Amazon links carry our tag.
 function disclosure() {
   const amazon = require("../affiliate/merchants").amazonMode() === "commission";
-  const cashback = require("../cashback/service");
+  const cashback = require("../cashback/service").cfg;
   const share = cashback.sharePct();
   return `
 <p>${ENTITY} helps you find and open shops, travel sites and other services. Some of those links are affiliate links. This page explains what that means.</p>
