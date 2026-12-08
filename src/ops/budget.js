@@ -16,14 +16,19 @@
  *                             nothing to make, so 14 of them could otherwise
  *                             spend the whole global cap (audit 2026-12-03)
  *  and refuses a NEW realtime voice session past
- *    REALTIME_DAILY_SESSIONS_USER    one user         (default 60, 0 = off)
+ *    REALTIME_DAILY_SESSIONS_USER    one user         (default 150, 0 = off)
  *    REALTIME_DAILY_SESSIONS_GLOBAL  whole server     (default 1500, 0 = off)
  *  The session runs on the phone's own connection but is paid for by OUR
- *  key, so each one is metered at an estimate (REALTIME_SESSION_USD, see
- *  ops/spend.js) that counts against the user's dollar cap (security audit
- *  2026-12-03: at $0 a script could mint unlimited sessions). The global
- *  dollar sum leaves the estimate out (it is bounded by the session count),
- *  so the dollar cap keeps meaning what it meant.
+ *  key. Opening one counts a small reservation against the user's dollar
+ *  cap (REALTIME_SESSION_USD, default 0.02) and every spoken turn is
+ *  metered when the phone records it (ops/spend.js liveTurn). Until
+ *  2026-12-08 opening one counted a flat 0.10: the app opens a session
+ *  each time it comes to the front and after every conversation, so about
+ *  28 opens used up the 3-dollar cap and ALL AI was refused for the rest
+ *  of the day (the client, 2026-12-05 and 2026-12-07). A script that only
+ *  opens sessions is bounded by the session COUNT caps above (security
+ *  audit 2026-12-03). The global dollar sum leaves the reservation out
+ *  (bounded by the count) and includes the metered turns.
  *
  *  The sums are cached for CACHE_MS so a voice turn never waits on them;
  *  spend that lands inside that window can overshoot a cap by one window's
@@ -63,7 +68,12 @@ const limits = () => ({
   global: num("SPEND_DAILY_USD_GLOBAL", 40),
   user: num("SPEND_DAILY_USD_USER", 3),
   unverified: num("SPEND_DAILY_USD_UNVERIFIED", 0.5),
-  sessions: num("REALTIME_DAILY_SESSIONS_USER", 60),
+  // 150 since 2026-12-08 (was 60; .env.example and production.flags have
+  // always said 150): the app's own pattern is one session
+  // per app open and one per conversation, and the client reached 31 by
+  // the evening. Past it only the fast voice is refused; the classic voice
+  // and everything else carry on.
+  sessions: num("REALTIME_DAILY_SESSIONS_USER", 150),
   sessionsGlobal: num("REALTIME_DAILY_SESSIONS_GLOBAL", 1500),
 });
 

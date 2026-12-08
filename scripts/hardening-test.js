@@ -152,6 +152,72 @@ function spendDb({ global = 0, user = 0, sessions = 0, globalSessions = 0, fail 
     assert.ok(row.some((v) => typeof v === "number" && v > 0 && v < 1), "estimate not recorded");
   });
 
+  // 2026-12-08, the client: "it works at first; after closing and reopening,
+  // it breaks". Every session the app OPENED counted $0.10 against the
+  // user's $3 a day, and the app opens one each time it comes to the front
+  // and after every conversation: about 28 opens and all AI was refused
+  // until 00:00 UTC, with well under a dollar really spent.
+  await atest("opening the app thirty times does not use up a user's day", async () => {
+    const spend = require("../src/ops/spend");
+    await withEnv({ REALTIME_SESSION_USD: undefined, SPEND_DAILY_USD_USER: undefined }, async () => {
+      assert.strictEqual(spend.sessionReserve(), 0.02);
+      assert.ok(30 * spend.sessionReserve() < budget.limits().user / 3,
+        "thirty unspoken sessions are a fraction of the daily cap");
+      assert.strictEqual(budget.limits().sessions, 150, "the count cap is what .env.example and production.flags say");
+    });
+    await withEnv({ REALTIME_SESSION_USD: "0.05" }, async () => assert.strictEqual(spend.sessionReserve(), 0.05));
+    await withEnv({ REALTIME_SESSION_USD: "0" }, async () => assert.strictEqual(spend.sessionReserve(), 0));
+    await withEnv({ REALTIME_SESSION_USD: "nonsense" }, async () => assert.strictEqual(spend.sessionReserve(), 0.02));
+  });
+
+  await atest("a spoken turn is metered from OpenAI's own counts", async () => {
+    const spend = require("../src/ops/spend");
+    // 6,200 text tokens in (6,000 cached), 60 audio in, 50 text out, 240 audio out.
+    const c = spend.liveTurnCost({ model: "gpt-realtime-2.1",
+      usage: { textIn: 6200, cachedTextIn: 6000, audioIn: 60, textOut: 50, audioOut: 240 } });
+    assert.strictEqual(c.measured, true);
+    const want = (200 * 4 + 6000 * 0.4 + 50 * 16 + 60 * 32 + 240 * 64) / 1e6;
+    assert.ok(Math.abs(c.usd - want) < 1e-9, `${c.usd} is not ${want}`);
+    assert.deepStrictEqual(c.tokens, { input: 6260, cached: 6000, output: 290 });
+  });
+
+  await atest("an older app sends no counts: the turn is estimated from the words, and never free", async () => {
+    const spend = require("../src/ops/spend");
+    const short = spend.liveTurnCost({ heardChars: 40, replyChars: 60 });
+    const long = spend.liveTurnCost({ heardChars: 40, replyChars: 600 });
+    assert.strictEqual(short.measured, false);
+    assert.ok(short.usd > 0.005 && short.usd < 0.03, `a short turn: ${short.usd}`);
+    assert.ok(long.usd > short.usd * 3, "a long answer costs more");
+    // A reply after two tools re-reads the instruction three times.
+    assert.ok(spend.liveTurnCost({ heardChars: 40, replyChars: 60, replies: 3 }).usd > short.usd);
+    // Counts that are all zero are no counts.
+    assert.strictEqual(spend.liveTurnCost({ usage: { audioOut: 0 }, heardChars: 40, replyChars: 60 }).measured, false);
+  });
+
+  await atest("the phone's numbers are not proof: one turn never counts for more than 50 cents, or less than nothing", async () => {
+    const spend = require("../src/ops/spend");
+    assert.strictEqual(spend.liveTurnCost({ usage: { audioOut: 1e12 } }).usd, 0.5);
+    assert.strictEqual(spend.liveTurnCost({ usage: { audioOut: -5, textIn: "x", audioIn: 100 } }).usd, 100 * 32 / 1e6);
+    // More cached than sent is cut to what was sent.
+    const c = spend.liveTurnCost({ usage: { textIn: 100, cachedTextIn: 5000 } });
+    assert.ok(Math.abs(c.usd - 100 * 0.4 / 1e6) < 1e-12);
+  });
+
+  await atest("a recorded turn of the fast voice is written to the meter as voice_turn", async () => {
+    const spend = require("../src/ops/spend");
+    const seen = [];
+    const restore = stubDb({ run: async (_sql, args) => { seen.push(args); }, query: async () => [], one: async () => null });
+    try {
+      const c = spend.liveTurn({ userId: 5, model: "gpt-realtime-2.1", heardChars: 60, replyChars: 150 });
+      assert.ok(c && c.usd > 0);
+      await new Promise((r) => setTimeout(r, 20));
+    } finally { restore(); }
+    const row = seen.find((a) => Array.isArray(a) && a.includes("voice_turn"));
+    assert.ok(row, "no voice_turn row recorded");
+    assert.strictEqual(row[1], 5, "it is the user's");
+    assert.ok(row[row.length - 1] > 0 && row[row.length - 1] < 0.1, "its cost");
+  });
+
   await atest("a database outage fails OPEN (availability), not closed", async () => {
     budget._reset();
     const restore = stubDb(spendDb({ fail: true }));
