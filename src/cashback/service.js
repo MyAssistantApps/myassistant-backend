@@ -434,9 +434,11 @@ async function requestPayout(userId, { upiId }) {
   try {
     const p = await store.requestPayout(userId, { upiId: upi, minPaise: cfg.minPayoutPaise() });
     // The owner pays withdrawals by hand for now: tell the admin inbox.
+    const risk = await payoutRisk(p).catch(() => ({ flags: [] }));
     require("../feedback/store")
       .alert(`Cashback withdrawal requested: ${rupees(p.amountPaise)} (payout ${p.id})`,
-        { details: `User ${p.userId}. Open Cashback in the admin panel to pay or reject it.`, windowMs: 1000 })
+        { details: `User ${p.userId}.${risk.flags.length ? ` Check: ${risk.flags.join("; ")}.` : ""} ` +
+          "Open Cashback in the admin panel to pay or reject it.", windowMs: 1000 })
       .catch(() => {});
     return { id: p.id, amountPaise: p.amountPaise, upiId: maskUpi(p.upiId), status: p.status, requestedAt: p.requestedAt };
   } catch (e) {
@@ -449,6 +451,29 @@ async function requestPayout(userId, { upiId }) {
     if (e && e.code === "23505") throw new WithdrawError("open", "A withdrawal is already being processed.", 409);
     throw e;
   }
+}
+
+/**
+ * WHAT TO LOOK AT BEFORE PAYING (readiness review, 2026-12-08). Withdrawals
+ * are paid by hand; these are shown beside each one, never applied
+ * automatically (a family can share one UPI ID):
+ *   sharedUpi   other accounts that asked for a withdrawal to the same UPI ID
+ *   ageDays     how old the account is
+ *   flags       short words for the panel ("shared UPI", "new account",
+ *               "large")
+ */
+async function payoutRisk(p) {
+  const db = require("../db");
+  const others = await db.query(
+    `SELECT DISTINCT user_id FROM cashback_payouts
+      WHERE lower(upi_id) = lower($1) AND user_id <> $2 LIMIT 20`, [p.upiId, Number(p.userId)]);
+  const u = await db.one("SELECT created_at FROM users WHERE id = $1", [Number(p.userId)]);
+  const ageDays = u ? Math.floor((Date.now() - Number(u.created_at)) / 86_400_000) : null;
+  const flags = [];
+  if (others.length) flags.push(`UPI also used by ${others.length} other account${others.length > 1 ? "s" : ""}`);
+  if (ageDays != null && ageDays < 7) flags.push("account under 7 days old");
+  if (p.amountPaise > cfg.reviewAbovePaise()) flags.push("large");
+  return { sharedUpi: others.map((r) => Number(r.user_id)), ageDays, flags };
 }
 
 /** The owner paid it (or refused it): record it and tell the user. */
@@ -468,6 +493,6 @@ async function decidePayout(id, { status, reference, note }) {
 
 module.exports = {
   cfg, toPaise, rupees, eligible, stores, readReport, statusOf, readStatus, networks, recordConversion, ReportError,
-  summary, requestPayout, decidePayout, WithdrawError, maskUpi, merchantByName, FIELDS,
+  summary, requestPayout, decidePayout, payoutRisk, WithdrawError, maskUpi, merchantByName, FIELDS,
   _tell: tell,
 };

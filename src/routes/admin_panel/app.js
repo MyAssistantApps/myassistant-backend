@@ -2637,7 +2637,8 @@ async function viewCashback() {
     h("td", { class: "num" }, inr(p.amountPaise),
       p.short ? h("div", { class: "sub", style: "color:var(--danger);" },
         `only ${inr(p.coveredPaise)} is still confirmed: refuse it`) : null),
-    h("td", {}, h("code", {}, p.upiId)),
+    h("td", {}, h("code", {}, p.upiId),
+      (p.flags || []).map((f) => h("div", { class: "sub", style: "color:var(--danger);" }, f))),
     h("td", {},
       h("button", { class: "btn sm primary", onclick: () => {
         const ref = prompt(`Pay ${inr(p.amountPaise)} to ${p.upiId} first.\nThen enter the payment reference (UTR):`);
