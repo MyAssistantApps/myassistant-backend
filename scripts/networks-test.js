@@ -258,32 +258,86 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     }
   });
 
+  // The API as developers.cuelinks.com documents it (read 2026-12-08):
+  // GET /pub_api/v3/transactions → { data: [...], meta: { next_page } }, each
+  // row with `id` and `user_commission`; updated_since for what changed.
+  const clRow = (id, sub, status, extra = {}) => ({ id, campaign_id: 101, campaign_name: "Myntra", campaign_type: "CPS",
+    transaction_date: "2026-12-08", status, sale_amount: "1500.00", currency: "INR", user_commission: "75.00",
+    merchant_reference_id: "NW-1", order_id: "OD1", sub_id: sub, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...extra });
+  const clPage = (rows, next = null) => ({ ok: true, json: async () => ({ data: rows, meta: { page: 1, per_page: 200, total: rows.length, total_pages: next ? 2 : 1, next_page: next, prev_page: null } }) });
+
   await test("reconcile: a purchase a postback missed is recorded once, and an update moves it on", async () => {
     env({ ...ALL, CASHBACK: "on", CUELINKS_API_KEY: "k" });
     const c = await click("myntra", "cuelinks");
     let status = "pending";
     const calls = [];
+    const id = Number(`81${tag}`);
     const fetchFn = async (u, opts) => {
       calls.push({ url: String(u), auth: opts && opts.headers && opts.headers.Authorization });
-      return { ok: true, json: async () => ({ transactions: [
-        { transaction_id: `CLR-${tag}`, id: 4242, sub_id: c, commission: "75", user_commission: "60", sale_amount: "1500", status, store_name: "Myntra" }] }) };
+      return clPage([clRow(id, c, status)]);
     };
     const reconcile = require("../src/affiliate/reconcile");
     let out = await reconcile.runOnce({ fetchFn });
     assert.strictEqual(out.cuelinks.recorded, 1);
-    assert.strictEqual(calls[0].auth, "Token k");
-    assert.match(calls[0].url, /updated_since=/);
+    assert.strictEqual(calls[0].auth, "Token k", "the Token scheme, not Bearer");
+    const asked = new URL(calls[0].url);
+    assert.strictEqual(`${asked.origin}${asked.pathname}`, "https://developers.cuelinks.com/pub_api/v3/transactions");
+    assert.ok(!Number.isNaN(Date.parse(asked.searchParams.get("updated_since"))), "updated_since is an ISO time");
+    assert.deepStrictEqual([asked.searchParams.get("sort"), asked.searchParams.get("order"), asked.searchParams.get("page")], ["updated_at", "asc", "1"]);
     out = await reconcile.runOnce({ fetchFn });
     assert.strictEqual(out.cuelinks.recorded, 0, "seen again: nothing new");
     status = "payable";
     out = await reconcile.runOnce({ fetchFn });
     assert.strictEqual(out.cuelinks.recorded, 1, "the status moved on");
-    const row = await db.one("SELECT status, user_id FROM cashback_txns WHERE network = 'cuelinks' AND network_txn_id = $1", [`CLR-${tag}`]);
-    assert.strictEqual(row.status, "confirmed");
-    assert.strictEqual(Number(row.user_id), uid);
+    const row = await db.one("SELECT status, user_id, commission_paise FROM cashback_txns WHERE network = 'cuelinks' AND network_txn_id = $1", [String(id)]);
+    assert.deepStrictEqual([row.status, Number(row.user_id), Number(row.commission_paise)], ["confirmed", uid, 7500],
+      "filed under the API's id, at user_commission");
     // A network whose API fails is reported, not thrown.
     out = await reconcile.runOnce({ fetchFn: async () => ({ ok: false, status: 503 }) });
     assert.match(out.cuelinks.error, /503/);
+  });
+
+  await test("reconcile follows meta.next_page to the end, and leaves out rows older than it asked for", async () => {
+    env({ ...ALL, CASHBACK: "on", CUELINKS_API_KEY: "k" });
+    const cuelinks = require("../src/affiliate/networks/cuelinks");
+    const since = Date.now() - 3 * 86_400_000;
+    const pages = [];
+    const fetchFn = async (u) => {
+      const page = Number(new URL(String(u)).searchParams.get("page"));
+      pages.push(page);
+      if (page === 1) return clPage([clRow(1, "a", "pending"), clRow(2, "b", "pending", { updated_at: new Date(since - 86_400_000).toISOString() })], 2);
+      if (page === 2) return clPage([clRow(3, "c", "validated")], 3);
+      if (page === 3) return clPage([clRow(4, "d", "paid", { user_commission: null })], null);
+      throw new Error("asked for a page that does not exist");
+    };
+    const rows = await cuelinks.pull({ since, fetchFn });
+    assert.deepStrictEqual(pages, [1, 2, 3], "every page the API named, and no more");
+    assert.deepStrictEqual(rows.map((r) => r.transaction_id), ["1", "3", "4"], "the row last changed before the window is left out");
+    assert.deepStrictEqual(Object.keys(rows[0]).sort(),
+      ["commission", "currency", "sale_amount", "status", "store_name", "sub_id", "transaction_date", "transaction_id"]);
+    assert.deepStrictEqual([rows[0].commission, rows[0].store_name, rows[0].sub_id, rows[0].currency], ["75.00", "Myntra", "a", "INR"]);
+    // No amount yet (the API says null until it has one): read as unknown, not as zero rupees paid.
+    assert.strictEqual(service.readReport("cuelinks", rows[2]).commissionPaise, null);
+    // A page that names itself as the next one ends the loop instead of spinning.
+    let n = 0;
+    await cuelinks.pull({ since, fetchFn: async () => { n++; return clPage([clRow(9, "z", "pending")], 1); } });
+    assert.strictEqual(n, 1);
+  });
+
+  await test("the Cuelinks postback as it is set up: every status it sends, read under our names", () => {
+    env({ ...ALL, CASHBACK: "on" });
+    // GET /cashback/cuelinks/hook/<secret>?transaction_id=…&sub_id=…&commission=…
+    const hook = (status) => service.readReport("cuelinks", { transaction_id: "7700123", sub_id: "c-1", commission: "67.5",
+      sale_amount: "1500.0", status, store_name: "Flipkart", transaction_date: "2026-12-08", currency: "INR" });
+    const first = hook("Pending");
+    assert.deepStrictEqual([first.networkTxnId, first.clickId, first.commissionPaise, first.salePaise, first.merchantName, first.currency],
+      ["7700123", "c-1", 6750, 150000, "Flipkart", "INR"]);
+    assert.ok(first.occurredAt > 0, "the transaction's date is read");
+    for (const [word, want] of [["Pending", "pending"], ["pending", "pending"], ["Validated", "pending"], ["Payable", "confirmed"],
+      ["invoice_raised", "confirmed"], ["Paid", "confirmed"], ["Rejected", "rejected"]]) {
+      const r = hook(word);
+      assert.deepStrictEqual([r.status, r.statusWord], [want, ""], `${word} is a status we know`);
+    }
   });
 
   // Review, 2026-12-08: the adapter read "id" before "transaction_id" (and
@@ -297,38 +351,37 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     app.use("/cashback", require("../src/cashback/routes").hooks);
     const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
     const hook = `http://127.0.0.1:${server.address().port}/cashback/cuelinks/hook/${SECRET}`;
-    const txn = `ONE-${tag}`;
+    const id = Number(`77${tag}`);
     const c = await click("myntra", "cuelinks");
-    // What Cuelinks says about the purchase, by webhook and by API alike:
-    // its own row number ("id") beside the transaction's id, and two amounts.
-    const report = (status) => ({ transaction_id: txn, id: 7700123, sub_id: c, commission: "75", user_commission: "60",
-      sale_amount: "1500", status, store_name: "Myntra" });
-    const post = async (body) => fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // The postback, exactly as it is configured (a GET with our names)...
+    const postback = (status) => fetch(`${hook}?${new URLSearchParams({ transaction_id: String(id), sub_id: c, commission: "75.00",
+      sale_amount: "1500.00", status, store_name: "Myntra", transaction_date: "2026-12-08", currency: "INR" })}`);
+    // ...and the same purchase as the API lists it (id, user_commission).
+    const fetchFn = async () => clPage([clRow(id, c, "payable")]);
     const rows = () => db.query(
       `SELECT network_txn_id, commission_paise, cashback_paise, status FROM cashback_txns
         WHERE user_id = $1 AND click_id = $2`, [uid, c]);
     try {
-      const first = await (await post(report("pending"))).json();
+      const first = await (await postback("Pending")).json();
       assert.strictEqual(first.ok, true, JSON.stringify(first));
+      let got = await rows();
+      assert.deepStrictEqual([got.length, got[0].status, Number(got[0].cashback_paise)], [1, "pending", 7500], "pending cashback after the first postback");
       const reconcile = require("../src/affiliate/reconcile");
-      const fetchFn = async () => ({ ok: true, json: async () => ({ transactions: [report("payable")] }) });
       const out = await reconcile.runOnce({ fetchFn });
       assert.strictEqual(out.cuelinks.failed, 0);
-      const again = await (await post(report("payable"))).json();
+      const again = await (await postback("Payable")).json();
       assert.strictEqual(again.id, first.id, "the same row each time");
-      const got = await rows();
+      got = await rows();
       assert.strictEqual(got.length, 1, `one purchase, ${got.length} rows`);
       assert.deepStrictEqual([got[0].network_txn_id, Number(got[0].commission_paise), Number(got[0].cashback_paise), got[0].status],
-        [txn, 7500, 7500, "confirmed"], "filed under transaction_id, at commission");
-      // A report with no transaction_id is refused; it is not filed under "id".
-      const bare = await post({ id: 7700123, sub_id: c, commission: "75", status: "payable", store_name: "Myntra" });
+        [String(id), 7500, 7500, "confirmed"], "one id, one amount");
+      // A postback with no transaction_id is refused; it is not filed under some other field.
+      const bare = await fetch(`${hook}?${new URLSearchParams({ id: String(id), sub_id: c, commission: "75", status: "payable", store_name: "Myntra" })}`);
       assert.strictEqual(bare.status, 400);
-      const none = await reconcile.runOnce({ fetchFn: async () => ({ ok: true, json: async () => ({ transactions: [
-        { id: 7700123, sub_id: c, user_commission: "60", status: "payable", store_name: "Myntra" }] }) }) });
+      // An API row with no id is not recorded either.
+      const none = await reconcile.runOnce({ fetchFn: async () => clPage([{ ...clRow(null, c, "payable"), id: null }]) });
       assert.strictEqual(none.cuelinks.failed, 1);
       assert.strictEqual((await rows()).length, 1, "still one row");
-      const sum = await service.summary(uid);
-      assert.ok(sum, "the summary still reads");
     } finally {
       server.close();
     }
