@@ -210,6 +210,28 @@ async function test(name, fn) {
     assert.strictEqual(await store.allowed(a), true);
   });
 
+  // Review, 2026-12-08: "kurta" was on the men's list, so a woman's kurta was
+  // hidden; "lady" was on the women's, so "lady finger" was hidden from men.
+  await test("who an item is for: said outright, or made for one and not the other; never a word that only looks like it", () => {
+    const gender = require("../src/offers/gender");
+    const cases = {
+      u: ["kurta", "lady finger", "ladies finger 1 kg", "ladyfinger", "male to female hdmi adapter", "hair trimmer", "hair ties",
+        "dress shoes", "potato wedges", "clutch plate", "running shoes", "his and hers towels", "manual juicer", "air fryer", "formal shirt"],
+      f: ["women's kurta", "kurta for women", "kurti", "ladies watch", "heels", "party dress", "clutch bag", "gift for her", "saree", "girl's frock"],
+      m: ["men's kurta", "mens kurta", "kurta for men", "beard trimmer", "necktie", "sherwani", "gift for my husband", "gents wallet", "boys school shoes"],
+    };
+    for (const [want, list] of Object.entries(cases)) {
+      for (const words of list) assert.strictEqual(gender.ofText(words), want, words);
+    }
+    // A kurta is shown to whoever wants one, searched for them.
+    assert.deepStrictEqual(gender.forUser("kurta", "fashion", "f"), { g: "f", words: "kurta for women" });
+    assert.deepStrictEqual(gender.forUser("kurta", "fashion", "m"), { g: "m", words: "kurta for men" });
+    // Okra is shown to a man and is not given "for men".
+    assert.deepStrictEqual(gender.forUser("lady finger", "groceries", "m"), { g: "u", words: "lady finger" });
+    assert.strictEqual(gender.fits("m", gender.forUser("lady finger", "groceries", "m").g), true);
+    assert.strictEqual(gender.fits("f", gender.forUser("kurta", "fashion", "f").g), true);
+  });
+
   await test("nothing known yet: fashion for the user's gender fills the row, in a new order each day", async () => {
     const z = await mkUser("zero"); await store.setConsent(z, true, { source: "offers_screen" });
     await db.run("UPDATE users SET gender = 'female' WHERE id = $1", [z]);
@@ -266,7 +288,8 @@ async function test(name, fn) {
     const tools = new Map();
     require("../src/offers/tools").registerOfferTools({ register: (t) => tools.set(t.name, t) });
     const womens = /\b(women|woman|ladies|dress|dresses|heels?|sarees?|kurtis?|handbags?|makeup|earrings?|lipsticks?)\b/i;
-    const mens = /\b(men|man's|men's|beard|trimmers?|kurtas?)\b/i;
+    // A kurta is not a men's word: a woman who wants one sees "kurtas for women".
+    const mens = /\b(men|man's|men's|beard|sherwanis?)\b/i;
     const check = async (uid, who, bad, label) => {
       for (const consentOn of [true, false]) {
         await store.setConsent(uid, consentOn);
@@ -291,6 +314,12 @@ async function test(name, fn) {
           assert.ok(!bad.test(text), `${label} (consent ${consentOn}): ${o.title} / ${o.query}`);
         }
         for (const prompt of made) assert.ok(!bad.test(prompt), `${label}: photo "${prompt}"`);
+        // Her own kurta interest is not hidden from her (review, 2026-12-08).
+        if (consentOn && who !== "u") {
+          const kurta = offers.find((o) => /^kurtas$/i.test(o.title) && o.personal);
+          assert.ok(kurta, `${label}: the kurta they asked for is shown`);
+          assert.strictEqual(kurta.query, `kurtas for ${who === "m" ? "men" : "women"}`);
+        }
         if (who === "u") {
           assert.ok(offers.every((o) => o.action || o.gender === "u"), "unset: unisex only");
           assert.strictEqual(offers.filter((o) => o.action === "set_gender").length, 1, "unset: one card asks for it");
