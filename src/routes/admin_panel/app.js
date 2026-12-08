@@ -291,7 +291,7 @@ const NAV = [
   ["Content", [["#/conversations", "Conversations", "chat"], ["#/recordings", "Recordings", "mic"],
     ["#/documents", "Documents", "file"], ["#/video-notes", "Video notes", "video"]]],
   ["Operations", [["#/activity", "Activity", "list"], ["#/outcomes", "Task outcomes", "check"],
-    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"],
+    ["#/broadcast", "Notifications", "bell"], ["#/cashback", "Cashback", "wallet"], ["#/wallet", "Wallet & credits", "wallet"], ["#/sponsored", "Sponsored listings", "flag"],
     ["#/flags", "App updates", "flag"], ["#/debug", "System & debug", "cpu"]]],
 ];
 const NAV_FLAT = NAV.flatMap(([, items]) => items);
@@ -424,6 +424,7 @@ async function render() {
     if (hash.startsWith("#/broadcast")) return await viewBroadcast();
     if (hash.startsWith("#/cashback")) return await viewCashback();
     if (hash.startsWith("#/wallet")) return await viewWallet();
+    if (hash.startsWith("#/sponsored")) return await viewSponsored();
     if (hash.startsWith("#/flags")) return await viewFlags();
     if (hash.startsWith("#/debug")) return await viewDebug();
     return await viewOverview();
@@ -2614,7 +2615,7 @@ const inr = (paise) => "₹" + (Number(paise || 0) / 100).toLocaleString("en-IN"
 
 async function viewCashback() {
   shell("#/cashback", loading());
-  const d = await api("/cashback");
+  const [d, st] = await Promise.all([api("/cashback"), api("/cashback/stats?days=30").catch(() => null)]);
   const again = () => viewCashback().catch((e) => toast(e.message, true));
   const act = async (path, body, done) => {
     try {
@@ -2636,7 +2637,8 @@ async function viewCashback() {
     h("td", { class: "num" }, inr(p.amountPaise),
       p.short ? h("div", { class: "sub", style: "color:var(--danger);" },
         `only ${inr(p.coveredPaise)} is still confirmed: refuse it`) : null),
-    h("td", {}, h("code", {}, p.upiId)),
+    h("td", {}, h("code", {}, p.upiId),
+      (p.flags || []).map((f) => h("div", { class: "sub", style: "color:var(--danger);" }, f))),
     h("td", {},
       h("button", { class: "btn sm primary", onclick: () => {
         const ref = prompt(`Pay ${inr(p.amountPaise)} to ${p.upiId} first.\nThen enter the payment reference (UTR):`);
@@ -2722,6 +2724,32 @@ async function viewCashback() {
       kpi("Cashback confirmed", inr(d.totals.confirmedPaise)),
       kpi("Paid to users", inr(d.totals.paidPaise), `${inr(d.totals.requestedPaise)} asked for`),
       kpi("Partner clicks (30d)", d.totals.clicks30d, `${d.totals.trackedClicks30d} on links that earn`)),
+    st ? h("div", { class: "card table-card", style: "margin-bottom:16px;" },
+      h("div", { style: "padding:14px 16px 0; font-weight:600; display:flex; justify-content:space-between; align-items:center;" },
+        `Affiliate networks (last ${st.days} days) · Amazon: ${st.amazonMode === "commission" ? "commission only" : "untracked"}`,
+        h("button", { class: "btn", onclick: () => act("/cashback/reconcile", {}, "Asked every network for its recent purchases.") },
+          "Fetch Reports Now")),
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Network"), h("th", {}, "Set up"), h("th", {}, "Clicks"), h("th", {}, "Purchases"),
+          h("th", {}, "Commission"), h("th", {}, "Pending"), h("th", {}, "Confirmed"), h("th", {}, "Cashback"))),
+        h("tbody", {}, st.networks.map((n) => {
+          const r = st.byNetwork.find((x) => x.network === n.id) || {};
+          return h("tr", {},
+            h("td", {}, n.name, h("div", { class: "sub" }, n.reportsApi ? "postback + reports API" : "postback")),
+            h("td", {}, n.configured ? h("span", { class: "badge good" }, "live")
+              : h("span", { class: "badge neutral", title: n.settings.map((x) => `${x.name}: ${x.set ? "set" : "missing"}`).join("\n") }, "not set up")),
+            h("td", { class: "num" }, r.clicks || 0), h("td", { class: "num" }, r.purchases || 0),
+            h("td", { class: "num" }, inr(r.commissionPaise || 0)), h("td", { class: "num" }, inr(r.pendingPaise || 0)),
+            h("td", { class: "num" }, inr(r.confirmedPaise || 0)), h("td", { class: "num" }, inr(r.cashbackPaise || 0)));
+        }))),
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Partner"), h("th", {}, "Network"), h("th", {}, "Clicks"), h("th", {}, "Users"),
+          h("th", {}, "Purchases"), h("th", {}, "Sales"), h("th", {}, "Commission"), h("th", {}, "Cashback"))),
+        h("tbody", {}, st.byPartner.length ? st.byPartner.slice(0, 60).map((r) => h("tr", {},
+          h("td", {}, r.merchant), h("td", {}, r.network), h("td", { class: "num" }, `${r.clicks} (${r.tracked} earn)`),
+          h("td", { class: "num" }, r.users), h("td", { class: "num" }, r.purchases), h("td", { class: "num" }, inr(r.salePaise)),
+          h("td", { class: "num" }, inr(r.commissionPaise)), h("td", { class: "num" }, inr(r.cashbackPaise))))
+          : empty(8, "No partner clicks yet.")))) : null,
     h("div", { class: "card table-card" },
       h("div", { style: "padding:14px 16px 0; font-weight:600;" }, `Withdrawals to pay (${d.payouts.length})`),
       h("table", {},
@@ -2824,6 +2852,43 @@ async function viewWallet() {
             h("td", { class: "num" }, p.credits), h("td", { class: "num" }, p.freeDaily ?? "—"), h("td", {}, p.liveVoice ? "yes" : "no"))),
           d.packs.map((p) => h("tr", {}, h("td", {}, "Pack"), h("td", { class: "num" }, inr(p.pricePaise)),
             h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—"))))))));
+}
+
+/* ------------------------------------------------------------------ */
+/* Sponsored listings (2026-12-06): paid placement in "near you"        */
+/* ------------------------------------------------------------------ */
+
+async function viewSponsored() {
+  shell("#/sponsored", loading());
+  const d = await api("/sponsored");
+  const again = () => viewSponsored().catch((e) => toast(e.message, true));
+  const setDays = async (slug, days, done) => {
+    try { await api(`/sponsored/${encodeURIComponent(slug)}`, { method: "POST", body: { days } }); toast(done); again(); }
+    catch (e) { toast(e.message, true); }
+  };
+  const add = h("button", { class: "btn sm primary", onclick: () => {
+    const slug = prompt("The listing's page address (the part after /p/):");
+    if (!slug) return;
+    const days = parseInt(prompt("Sponsor for how many days?", "30") || "", 10);
+    if (!Number.isInteger(days) || days < 1) return toast("That is not a number of days.", true);
+    setDays(slug.trim().replace(/^.*\/p\//, ""), days, "Sponsored.");
+  } }, "Sponsor a listing");
+  shell("#/sponsored", h("div", {},
+    h("div", { class: "page-head" },
+      h("div", {},
+        h("div", { class: "page-title" }, "Sponsored listings"),
+        h("div", { class: "page-sub" }, "Up to two sponsored listings appear first in Professionals Near You when they match the search and are in range. The app always marks them Sponsored.")),
+      h("div", {}, add)),
+    h("div", { class: "card table-card" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Listing"), h("th", {}, "Kind"), h("th", {}, "City"), h("th", {}, "Sponsored until"), h("th", {}, ""))),
+        h("tbody", {}, d.sponsored.length ? d.sponsored.map((x) => h("tr", {},
+          h("td", {}, h("a", { href: `/p/${x.slug}`, target: "_blank" }, x.displayName || x.slug)),
+          h("td", {}, x.persona), h("td", {}, x.city || "—"),
+          h("td", {}, new Date(x.sponsoredUntil).toLocaleDateString("en-IN")),
+          h("td", {}, h("button", { class: "btn sm", onclick: () => {
+            if (confirm(`Stop sponsoring ${x.displayName || x.slug}?`)) setDays(x.slug, 0, "Sponsorship ended.");
+          } }, "End")))) : h("tr", {}, h("td", { colspan: 5 }, "No listing is sponsored.")))))));
 }
 
 /* ------------------------------------------------------------------ */

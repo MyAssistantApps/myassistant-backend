@@ -95,6 +95,9 @@ function migrate() {
       );
       CREATE INDEX IF NOT EXISTS idx_listing_req_user ON listing_requests(user_id, status, created_at);
       CREATE INDEX IF NOT EXISTS idx_listing_req_ip ON listing_requests(ip_hash, created_at);
+      -- Paid placement (2026-12-06): until this time the listing may be shown
+      -- first in nearby results, always marked Sponsored. 0 = not sponsored.
+      ALTER TABLE pro_listings ADD COLUMN IF NOT EXISTS sponsored_until BIGINT NOT NULL DEFAULT 0;
     `).catch((e) => {
       console.error("listings migration failed:", e.message);
       migrated = null;
@@ -253,6 +256,7 @@ function listingShape(r) {
     publishedAt: Number(r.published_at) || null,
     hasPhoto: Number(r.has_photo) === 1,
     views: Number(r.views) || 0,
+    sponsored: Number(r.sponsored_until) > Date.now(),
     updatedAt: Number(r.updated_at),
   };
 }
@@ -646,7 +650,41 @@ async function searchNear({ lat, lng, radiusKm = 15, persona = null, terms = [],
     .map((row) => ({ ...listingShape(row), specialty: row.specialty || "", distanceKm: distanceKm(Number(lat), Number(lng), Number(row.lat), Number(row.lng)) }))
     .filter((x) => x.distanceKm <= r)
     .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, Math.max(1, Math.min(Number(limit) || 30, 50)));
+    .slice(0, Math.max(1, Math.min(Number(limit) || 30, 50)))
+    .reduce(sponsoredFirst, [])
+    .map(({ _promoted, ...x }) => x);
+}
+
+/**
+ * At most SPONSORED_TOP sponsored listings move to the top, in distance
+ * order; the rest keep their place. Only listings that matched the search
+ * and the radius are ever promoted, and the app marks them Sponsored.
+ */
+const SPONSORED_TOP = 2;
+function sponsoredFirst(acc, x, i, all) {
+  if (i === 0) {
+    const top = all.filter((y) => y.sponsored).slice(0, SPONSORED_TOP);
+    acc.push(...top.map((y) => ({ ...y, _promoted: true })));
+  }
+  if (!(x.sponsored && acc.some((y) => y._promoted && y.slug === x.slug))) acc.push(x);
+  return acc;
+}
+
+/** Sets or ends a listing's paid placement. days 0 ends it. */
+async function setSponsored(slug, days) {
+  await migrate();
+  const until = Number(days) > 0 ? Date.now() + Math.min(Number(days), 366) * 86_400_000 : 0;
+  const n = await run(`UPDATE pro_listings SET sponsored_until = $2 WHERE slug = $1`, [String(slug), until]);
+  return n > 0 ? { slug: String(slug), sponsoredUntil: until } : null;
+}
+
+async function listSponsored() {
+  await migrate();
+  const rows = await query(
+    `SELECT slug, display_name, persona, city, sponsored_until FROM pro_listings
+      WHERE sponsored_until > $1 ORDER BY sponsored_until`, [Date.now()]);
+  return rows.map((r) => ({ slug: r.slug, displayName: r.display_name, persona: r.persona, city: r.city,
+    sponsoredUntil: Number(r.sponsored_until) }));
 }
 
 /** Live posts for many listings at once (search results). */
@@ -680,4 +718,5 @@ module.exports = {
   listPosts, createPost, deletePost,
   createRequest, listRequests, getRequest, claimRequest, setRequestStatus, countNewRequests,
   getPublishedBySlug, bumpViews, listPublishedForSitemap, searchNear, activePostsFor,
+  setSponsored, listSponsored,
 };

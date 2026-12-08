@@ -502,7 +502,7 @@ function registerShoppingTools(registry) {
       const r = await linesFor(uid, args);
       if (r.error) return { error: r.error };
       try {
-        const h = await buildHandoff(uid, r.lines, { app: args.app || null, groceryApp: args.grocery_app || null, remember: false });
+        const h = await buildHandoff(uid, r.lines, { app: args.app || null, groceryApp: args.grocery_app || null, remember: false, track: false });
         if (h.needsGroceryApp.length) return { error: askGroceryApp(h.needsGroceryApp) };
         return { summary: `Open ${h.summary} — you choose and pay in the app` };
       } catch (e) {
