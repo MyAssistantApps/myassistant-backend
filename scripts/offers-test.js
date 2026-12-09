@@ -506,6 +506,19 @@ async function test(name, fn) {
     fs.writeFileSync(made, Buffer.from("not the checked picture"));
     try {
       assert.strictEqual(images._existing(k("Jeans")), path.join(images.BUNDLED, `${k("Jeans")}.jpg`));
+      // ...and with nothing making pictures here, one a server made in the
+      // past is not served at all, even for an item with no shipped photo.
+      const old = images.keyOf("a velvet blazer", "fashion", "m");
+      fs.writeFileSync(path.join(images.DIR, `${old}.jpg`), Buffer.from("made long ago"));
+      assert.ok(images._existing(old), "served while a maker is on");
+      images._stubbedIs(false);
+      try {
+        assert.strictEqual(images._existing(old), null);
+        assert.strictEqual(images.pathFor("a velvet blazer", "fashion", "m"), "");
+        assert.strictEqual(images._existing(k("Jeans")), path.join(images.BUNDLED, `${k("Jeans")}.jpg`));
+      } finally { images._stubbedIs(true); fs.unlinkSync(path.join(images.DIR, `${old}.jpg`)); }
+      // All 45 starter cards have their photo: none is hidden any more.
+      assert.strictEqual(files.length, engine.STARTER_ITEMS.length);
     } finally { fs.unlinkSync(made); }
   });
 

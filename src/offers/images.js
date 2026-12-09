@@ -35,6 +35,8 @@ const path = require("path");
 const DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, "..", "..", "data"), "offer-images");
 /** The pictures that ship with the server (see above). */
 const BUNDLED = path.join(__dirname, "photos");
+/** A test put its own picture maker in (see _setGenerate). */
+let stubbed = false;
 const PATH_PREFIX = "/offer-img/";
 const RETRY_MS = 60 * 60_000;
 
@@ -69,7 +71,11 @@ function existing(key) {
   if (!/^[a-f0-9]{24}$/.test(String(key))) return null;
   // The shipped picture first: each one was looked at and is pinned to its
   // item (photos/photos.json). One made here earlier never replaces it.
-  for (const f of [path.join(BUNDLED, `${key}.jpg`), fileOf(key)]) {
+  // A picture made on the server is served only where making them is on
+  // (OFFER_IMAGE_GEN=on, or a test's maker): otherwise the ones a server
+  // made in the past are ignored, never shown (owner, 2026-12-09).
+  const made = genOn() || stubbed ? [fileOf(key)] : [];
+  for (const f of [path.join(BUNDLED, `${key}.jpg`), ...made]) {
     try {
       if (fs.existsSync(f)) return f;
     } catch (_) { /* not there */ }
@@ -133,7 +139,6 @@ function pathFor(item, topic = "", g = "u") {
  * live and dev), or a test stubbed the maker: CI and local runs never
  * reach out to the keyless one in the background.
  */
-let stubbed = false;
 function canMake() {
   if (stubbed) return true;
   if (!genOn()) return false;
