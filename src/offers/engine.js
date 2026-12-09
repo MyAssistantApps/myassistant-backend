@@ -70,11 +70,11 @@ function storeOptions(topic, words, cb, first = null) {
     .slice(0, 5);
 }
 
-function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "", words = "", g = "u", cb = new Map(), action = "" }) {
+function card(m, { key, title, body, reason = "", personal = false, cashback = false, target = "", topic = "", item = "", words = "", g = "u", cb = new Map(), action = "", pic = "" }) {
   // A photo of the item (images.js): made once in the background the
   // first time anyone wants it; "" until then. Its key includes who it is
   // for, so a men's card never shows a women's photo.
-  const image = item ? images.pathFor(item, topic, g) : "";
+  const image = pic || (item ? images.pathFor(item, topic, g) : "");
   if (item && !image) images.want(item, topic, g);
   return {
     image,
@@ -210,6 +210,32 @@ function rotate(list, n) {
  * The picks for a gender ("m", "f" or "u") on a given day number: two
  * gendered picks, then one for anyone; unisex only when "u".
  */
+/** "Men's Belts" and "a belt for men" are the same words: belt. */
+function itemWords(text) {
+  return String(text || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/)
+    .filter((w) => w && !["a", "an", "the", "for", "of", "pair", "men", "mens", "man", "women", "womens", "woman", "s"].includes(w))
+    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
+    .sort().join(" ");
+}
+
+/**
+ * The shipped photo of the SAME item for someone's own interest ("jeans"
+ * for a man is the men's Jeans photo). Only an exact item, and only one
+ * for the same people or for anyone: a near miss is no photo at all.
+ * (2026-12-09: build 266 put a model in a blazer on any men's card that
+ * arrived without a photo.)
+ */
+function shippedPhoto(what, g = "u") {
+  const want = itemWords(what);
+  if (!want) return "";
+  for (const who of g === "u" ? ["u"] : [g, "u"]) {
+    const it = STARTER_ITEMS.find((x) => x.g === who && itemWords(x.t) === want);
+    const pic = it && images.pathFor(it.p, it.k, it.g);
+    if (pic) return pic;
+  }
+  return "";
+}
+
 function startersFor(g, dayNo = 0) {
   const mine = rotate(STARTER_ITEMS.filter((i) => i.g === g && g !== "u"), dayNo);
   const any = rotate(STARTER_ITEMS.filter((i) => i.g === "u"), dayNo);
@@ -329,7 +355,13 @@ async function forUser(userId, { tzOffsetMin = 330, now = Date.now(), limit = 14
       if (!gender.fits(g, who.g)) continue;
       const m = storesIn(topic.categories, cb, { topic: i.topic, detail: who.words })[0];
       if (!m) continue;
+      // Its own photo, else the shipped photo of the same item; a card
+      // with neither is left out, as a starter is (every card shown has
+      // its photo), unless pictures are being made here.
+      const pic = images.pathFor(what, i.topic, who.g) || shippedPhoto(what, who.g);
+      if (!pic && !images.genOn() && !images.stubbed()) continue;
       push(card(m, {
+        pic,
         key: `interest:${i.id}`, personal: true, cashback: cb.has(m.id), topic: i.topic, item: what, g: who.g,
         title: what,
         body: cb.has(m.id) ? `On ${m.name}, with cashback` : `On ${m.name}`,
@@ -396,5 +428,5 @@ async function dailyOffer(userId, { tzOffsetMin = 330, now = Date.now() } = {}) 
 }
 
 module.exports = {
-  forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL, STARTERS, STARTER_ITEMS, startersFor, MIN_CARDS,
+  forUser, dailyOffer, daysUntil, upcomingDates, LABEL, NEVER_PERSONAL, STARTERS, STARTER_ITEMS, startersFor, MIN_CARDS, shippedPhoto, itemWords,
 };

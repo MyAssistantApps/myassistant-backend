@@ -64,10 +64,12 @@ function fileOf(key) {
   return path.join(DIR, `${key}.jpg`);
 }
 
-/** The picture to serve for a key: made here, else shipped; null when neither. */
+/** The picture to serve for a key: shipped, else made here; null when neither. */
 function existing(key) {
   if (!/^[a-f0-9]{24}$/.test(String(key))) return null;
-  for (const f of [fileOf(key), path.join(BUNDLED, `${key}.jpg`)]) {
+  // The shipped picture first: each one was looked at and is pinned to its
+  // item (photos/photos.json). One made here earlier never replaces it.
+  for (const f of [path.join(BUNDLED, `${key}.jpg`), fileOf(key)]) {
     try {
       if (fs.existsSync(f)) return f;
     } catch (_) { /* not there */ }
@@ -235,10 +237,12 @@ function router() {
 }
 
 module.exports = {
+  _existing: existing,
   keyOf, pathFor, want, promptFor, router, drain, DIR, BUNDLED, PATH_PREFIX, genOn,
   /** A test has put its own picture maker in. */
   stubbed: () => stubbed,
   _setGenerate: (fn) => { generate = fn; stubbed = true; },
+  _stubbedIs: (v) => { stubbed = Boolean(v); },
   /** Tests: resolves once nothing is queued or being made. */
   _idle: async () => { while (running || queue.length) await new Promise((r) => setTimeout(r, 5)); },
   _reset: () => { failedAt.clear(); queue.length = 0; queued.clear(); madeToday = 0; day = ""; },

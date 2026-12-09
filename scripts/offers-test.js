@@ -473,6 +473,65 @@ async function test(name, fn) {
     }
   });
 
+  // 2026-12-09, phone test on build 266: the men's Jeans and Belts cards
+  // showed a model in a blazer. Every shipped photo was looked at and is
+  // pinned here to its item; a file under another item's key fails this.
+  await test("photos: each shipped file is the one that was checked for ITS item, and no two cards share a picture", () => {
+    const images = require("../src/offers/images");
+    const fs = require("fs");
+    const path = require("path");
+    const crypto = require("crypto");
+    const pinned = JSON.parse(fs.readFileSync(path.join(images.BUNDLED, "photos.json"), "utf8"));
+    const files = fs.readdirSync(images.BUNDLED).filter((f) => f.endsWith(".jpg"));
+    assert.deepStrictEqual(files.map((f) => f.slice(0, -4)).sort(), Object.keys(pinned).sort(), "every file is pinned, every pin has its file");
+    const seen = new Map();
+    for (const it of engine.STARTER_ITEMS) {
+      const key = images.keyOf(it.p, it.k, it.g);
+      const pin = pinned[key];
+      if (!pin) continue;
+      assert.deepStrictEqual([pin.item, pin.for], [it.t, it.g], `${key} is the photo of ${pin.item} (${pin.for}), not of ${it.t} (${it.g})`);
+      const sum = crypto.createHash("sha256").update(fs.readFileSync(path.join(images.BUNDLED, `${key}.jpg`))).digest("hex");
+      assert.strictEqual(sum, pin.sha256, `the ${it.t} (${it.g}) photo is not the file that was checked`);
+      assert.ok(!seen.has(sum), `${it.t} and ${seen.get(sum)} show the same picture`);
+      seen.set(sum, it.t);
+    }
+    assert.strictEqual(seen.size, files.length, "every shipped photo belongs to a starter card");
+    // Swapping two files is caught: Jeans under the Belts key is not Belts.
+    const k = (t) => images.keyOf(...((it) => [it.p, it.k, it.g])(engine.STARTER_ITEMS.find((x) => x.t === t && x.g === "m")));
+    assert.notStrictEqual(pinned[k("Jeans")].sha256, pinned[k("Belts")].sha256);
+    assert.strictEqual(pinned[k("Jeans")].item, "Jeans");
+    // The shipped file wins over one made on the server earlier.
+    const made = path.join(images.DIR, `${k("Jeans")}.jpg`);
+    fs.mkdirSync(images.DIR, { recursive: true });
+    fs.writeFileSync(made, Buffer.from("not the checked picture"));
+    try {
+      assert.strictEqual(images._existing(k("Jeans")), path.join(images.BUNDLED, `${k("Jeans")}.jpg`));
+    } finally { fs.unlinkSync(made); }
+  });
+
+  await test("a card from someone's own interest shows that item's photo, or is not shown: never a card with no photo", async () => {
+    const images = require("../src/offers/images");
+    assert.strictEqual(engine.itemWords("Men's Belts"), engine.itemWords("a belt for men"));
+    const jeans = engine.STARTER_ITEMS.find((x) => x.t === "Jeans" && x.g === "m");
+    assert.strictEqual(engine.shippedPhoto("jeans", "m"), images.pathFor(jeans.p, jeans.k, "m"));
+    assert.strictEqual(engine.shippedPhoto("jeans", "f"), "", "no women's jeans photo: none, not the men's");
+    assert.strictEqual(engine.shippedPhoto("blazers", "m"), "", "a near miss is no photo");
+    assert.strictEqual(engine.shippedPhoto("power bank", "f"), engine.shippedPhoto("Power Banks", "u"));
+    const u = await mkUser("ownpick");
+    await db.query("UPDATE users SET gender = 'male' WHERE id = $1", [u]);
+    await store.setConsent(u, true, { source: "offers_screen" });
+    await store.addInterest(u, { topic: "fashion", detail: "Jeans" });
+    await store.addInterest(u, { topic: "fashion", detail: "Blazers" });
+    // As on the server: nothing makes pictures (the other tests stub a maker).
+    images._stubbedIs(false);
+    try {
+      const { offers } = await engine.forUser(u, { limit: 12 });
+      const mine = offers.filter((o) => o.key.startsWith("interest:"));
+      assert.deepStrictEqual(mine.map((o) => [o.title, o.image]), [["Jeans", images.pathFor(jeans.p, jeans.k, "m")]]);
+      assert.ok(offers.filter((o) => !o.action).every((o) => o.image), "no card without a photo");
+    } finally { images._stubbedIs(true); }
+  });
+
   // Owner, 2026-12-08, the day For You went live: "the smartwatch is not
   // loading, nothing is loading ... don't let the server generate".
   await test("the pictures ship with the server: every pick shown has its photo at once, and the server makes none", async () => {

@@ -1,0 +1,187 @@
+{
+ "8b479622a7d9b82db345b72e": {
+  "item": "Dresses",
+  "for": "f",
+  "sha256": "1791077e4dfeb7fc135f35112de207dd7df5f773d2fd0b1dc0f51ca31a9a1927"
+ },
+ "6c9c2b50262cedfbd6f488de": {
+  "item": "Heels",
+  "for": "f",
+  "sha256": "58066db554ad37d0486ad1469311339393377552fa5974fed97765aab59b1804"
+ },
+ "86ad5982a2bf68d36d5edb08": {
+  "item": "Makeup",
+  "for": "f",
+  "sha256": "8bc6f89689c9ce70a28309d63f50a20094f05c629f6c1141ced2f0db7b6ac5b5"
+ },
+ "bea3728c9356073ac691b173": {
+  "item": "Tops",
+  "for": "f",
+  "sha256": "e82edee51edddffd1278646f31dd86078532bb914d869329a158f3839def476f"
+ },
+ "adeb449a1b745cdb4c4094a4": {
+  "item": "Flats",
+  "for": "f",
+  "sha256": "243c9e58bae4eb0c57afdc71bf9070946b827bf175dfb4881441d94731f16323"
+ },
+ "8808efec3b4af2425eec3dbb": {
+  "item": "Ethnic Sets",
+  "for": "f",
+  "sha256": "fbd9ee5d4bdd041213670b0345e8e39573d0e2ed63e22adb1421006ad2825363"
+ },
+ "f2a0bc9cee7eec6d74548162": {
+  "item": "Haircare",
+  "for": "f",
+  "sha256": "3fc974f981edb6a1e71d5f67ace95de9888f041edef39f92611b731406ed795d"
+ },
+ "3f09588a45ae0484bccd05f7": {
+  "item": "Watches",
+  "for": "f",
+  "sha256": "edeb1b206915b56f8bf87b729c7225da76abc6bfdd22848fc0fc2d204f68d2eb"
+ },
+ "3297116ac846a4fb0bfcaff3": {
+  "item": "Shirts",
+  "for": "m",
+  "sha256": "d0a746a34666cc90000a1c6e5210684172800223b477eadf691f15cde95a3155"
+ },
+ "9d978c63b276fb7a1eb9dd30": {
+  "item": "Sneakers",
+  "for": "m",
+  "sha256": "a3b196fe00d6685693be01624880dd3d9959178e55653bb0f9666d30f1bb1742"
+ },
+ "e42f7cc66459e3f9649828b8": {
+  "item": "Jeans",
+  "for": "m",
+  "sha256": "b76a18ec114e014d5b7a57d4a6f62ee8681b4cb8b11f0cfbd863ed3b03a4da16"
+ },
+ "054ac4ab92e9262e89a07251": {
+  "item": "Watches",
+  "for": "m",
+  "sha256": "2a325ba1595b72cfff78fb0b5241d093ae8b00a67fde37db488afb6992e6cd4b"
+ },
+ "41a8b2541896e1f687d72898": {
+  "item": "Trimmers",
+  "for": "m",
+  "sha256": "0bee475078e08ec1192a82a6039076b373a26319142deb3484ea57e43e0069b4"
+ },
+ "7d05293b6501aa4bd4e06243": {
+  "item": "T-Shirts",
+  "for": "m",
+  "sha256": "08b02d1d3a5e86c63d0c5aa68d5611d2979ba67aeda96aa41f5597f57c0f39d2"
+ },
+ "114ec7e9bbb952b2e3f3ecc8": {
+  "item": "Formal Shoes",
+  "for": "m",
+  "sha256": "4935781a673eb9b0169d290db38b22f24d33c8ec438ac825136b8a1eb09e7390"
+ },
+ "f92dba564112d6cbe96b0d2d": {
+  "item": "Kurtas",
+  "for": "m",
+  "sha256": "131268b56145fafcdc8832534d10928845fc8a2623323ce50881b4a328025afc"
+ },
+ "016f1bd5b4d3e9175bf6a2ec": {
+  "item": "Perfumes",
+  "for": "m",
+  "sha256": "2ba12a9f04aaa71fc7f2e87eaf37d11a3041950d7c3d093d5546500949f46dd3"
+ },
+ "df6335b76452c866e4eaaf5e": {
+  "item": "Sunglasses",
+  "for": "m",
+  "sha256": "c7ac53dafa5050f300e2dcd81b6793a50a92b8e032724bd11b3c3463993c32f7"
+ },
+ "08c65dc41ad86391c33910a0": {
+  "item": "Chinos",
+  "for": "m",
+  "sha256": "e8abc80060557244bb0558bb4f860a0ac76b8c3c8b063a2488b20208af9e25ed"
+ },
+ "4be3a59c9c9dc47d81e0f634": {
+  "item": "Sports Shoes",
+  "for": "m",
+  "sha256": "869b81e0fab194b0dd0dd91e859039afab871eccc208b11d1b8769a6982e6196"
+ },
+ "0859b43a9f97100cfc32c903": {
+  "item": "Smartwatches",
+  "for": "m",
+  "sha256": "9e8cab5d299cc15ac1e141f15d61d4222fc48f6c3ceda17e4d24b479edd9ec40"
+ },
+ "e0a5fe78287e276ea4ae0ff6": {
+  "item": "Wallets",
+  "for": "m",
+  "sha256": "51e322cb1cadbcae00c6d0dc3a7af44c66bf3e3c8e6c06cd641833b053a4896d"
+ },
+ "443f46da4fe92076616767a3": {
+  "item": "Belts",
+  "for": "m",
+  "sha256": "4c623082af3d5e5cc01f35013212b41f13b3d22af74975a7b6bf999c565628a2"
+ },
+ "53cb2e5b3082ffa4dd1e5f46": {
+  "item": "Gym Wear",
+  "for": "m",
+  "sha256": "b04f9cf9c308b7b1d0477dd1dea24d03658667e6ac8bdc8b206468165158c14e"
+ },
+ "f042d4c8fddc7f01f4a8aff3": {
+  "item": "Smartphones",
+  "for": "u",
+  "sha256": "7feff81f16915dc62e679dac814e86da7458fe0e1d4ccd5e44c513fcedd08783"
+ },
+ "0f87d16f23511b58c154d38b": {
+  "item": "Earbuds",
+  "for": "u",
+  "sha256": "725ef9d7047194a59bf40f158e9f662d3635f4a14ad12d0ff5c3f3f482941317"
+ },
+ "239f02f5481521298312b5b9": {
+  "item": "Kitchen",
+  "for": "u",
+  "sha256": "bcda57813cc2a070fda8e3fa61c968fee3717ce5e2ef194ee4ea8fd74920db0a"
+ },
+ "4f5fd4d7492637e0b1112eb7": {
+  "item": "Home Decor",
+  "for": "u",
+  "sha256": "2d3d2ba65be28100d5b1f0b810ab023961c9c7b3dc62d1f8627d49003eb42fdd"
+ },
+ "1e6c934cf7d55deae2ed473f": {
+  "item": "Backpacks",
+  "for": "u",
+  "sha256": "1656f1b92723510948c4c360e03772d3a48b54fe128e37a3b8f27771160ffa4e"
+ },
+ "221dff38254652e7c891b309": {
+  "item": "Fitness Gear",
+  "for": "u",
+  "sha256": "73e9feb78c3674950414dca8581f1d5c5a14a64818dcf488936be70d35562111"
+ },
+ "3d23cc0e1009b33c00dd54c9": {
+  "item": "Laptops",
+  "for": "u",
+  "sha256": "a1956a09517a306ee220580dddefcc7d027012b51cc1225322bd856cdb5e3c9a"
+ },
+ "5587b5261ecc8f0c59a09869": {
+  "item": "Speakers",
+  "for": "u",
+  "sha256": "05f5616e4f375cc56db13bbac5f6adc7534356fa9a0a4f49474f60df14bdeadd"
+ },
+ "5566af521f6dfd282aeb1623": {
+  "item": "Air Fryers",
+  "for": "u",
+  "sha256": "b1581990986136ec80b06b37591791d98c116502d74f1ef996032dea80f0d455"
+ },
+ "18ad3003b5af38cf059ab2e5": {
+  "item": "Power Banks",
+  "for": "u",
+  "sha256": "4433e8256badc88c0866f8ce435012c33c7a66bdf427b68ab2061e54f99d3673"
+ },
+ "06ef8a249482ab2ce72be659": {
+  "item": "Luggage",
+  "for": "u",
+  "sha256": "9aebc23f37ea9cd93d08530b4ddb12e7c56455184db7169ee375e89636dbbb74"
+ },
+ "ab70903f688482bd54e3f9b2": {
+  "item": "Bedsheets",
+  "for": "u",
+  "sha256": "02d274985c5cd8fba61845cdc2f0b7c4265e753f830226955188792ec6f81b42"
+ },
+ "f987a9a194ace4f4367e1533": {
+  "item": "Books",
+  "for": "u",
+  "sha256": "efcfbd55417f6f4fdfc9597bca0036b762a302ca6d95589c99f5779fd54ddc1f"
+ }
+}
