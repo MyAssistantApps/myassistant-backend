@@ -17,13 +17,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: /health/ready answers (API and database up)
+      # The new server's own address (what app build 269+ uses) and the old
+      # address (older builds; forwarded by the old server, 2026-12-10).
+      - name: /health/ready answers on every address the apps use
         run: |
-          for i in 1 2 3; do
-            if curl -fsS -m 15 -o body.json -w 'HTTP %{http_code} in %{time_total}s\n' https://backend.envisionsit.in/health/ready; then
-              cat body.json; exit 0
-            fi
-            sleep 20
+          bad=0
+          for url in https://api.myassistantapp.tech https://backend.envisionsit.in; do
+            ok=0
+            for i in 1 2 3; do
+              if curl -fsS -m 15 -o body.json -w "$url HTTP %{http_code} in %{time_total}s\n" "$url/health/ready"; then
+                cat body.json; echo; ok=1; break
+              fi
+              sleep 20
+            done
+            [ "$ok" = 1 ] || { echo "::error::$url/health/ready failed three times"; bad=1; }
           done
-          echo "::error::backend.envisionsit.in/health/ready failed three times"
-          exit 1
+          exit $bad

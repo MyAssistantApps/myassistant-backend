@@ -51,7 +51,7 @@ branch protection, collaborators, secrets or workflows for a teammate.
 
 Every merge or push to `production` here **deploys the backend to production**
 (the deploy job in `.github/workflows/ci.yml` → `/opt/myassistant/deploy.sh`
-on `backend.envisionsit.in`) — one more reason it goes through the owner's
+on `200.97.184.110`) — one more reason it goes through the owner's
 review. The script backs up the database, swaps in the image CI built and
 tested, checks `/health/ready` and rolls back on any failure. Branches do not deploy. Details:
 `deploy/docker-vps/README.md`.
@@ -99,12 +99,12 @@ Node/Express + Postgres backend. Users name their own assistant — never
 hardcode a name (it was once "Hari"; that is the client's old name, not the
 product's). The product is **MyAssistant**.
 
-## Production (since 2026-11-14)
+## Production (since 2026-11-14; new server since 2026-12-10)
 
 | | |
 |---|---|
-| Backend URL | `https://backend.envisionsit.in` (the app's default) |
-| Server | `189.72.146.77`, Docker Compose in `/opt/myassistant/` (backend, postgres 16, caddy) |
+| Backend URL | `https://api.myassistantapp.tech` (the app's default since build 269; `https://backend.envisionsit.in` still answers for older builds, forwarded by the old server) |
+| Server | `200.97.184.110` (Hostinger KVM 1, Mumbai; moved 2026-12-10), Docker Compose in `/opt/myassistant/` (backend, postgres 16, caddy). The old `189.72.146.77` only forwards. |
 | Deploy | push to `production` → CI (`ci.yml`) → `deploy.sh` (backup, swap image, health, rollback) |
 | Settings | the server's `/opt/myassistant/.env`, mirrored without secrets in `deploy/docker-vps/production.flags` |
 | Admin panel | `/admin-panel` — sign in with the server's `ADMIN_KEY` |

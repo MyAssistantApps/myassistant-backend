@@ -161,7 +161,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
           ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
-            ghdeploy@189.72.146.77 "deploy-image ${{ github.sha }}" < image.tar.gz
+            ghdeploy@200.97.184.110 "deploy-image ${{ github.sha }}" < image.tar.gz
           echo "deployed=true" >> "$GITHUB_OUTPUT"
 
   verify:
@@ -173,8 +173,8 @@ jobs:
       - name: Production is ready and runs this commit
         run: |
           for i in $(seq 1 20); do
-            if curl -fsS -m 10 https://backend.envisionsit.in/health/ready >/dev/null; then
-              v=$(curl -fsS -m 10 https://backend.envisionsit.in/health | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))')
+            if curl -fsS -m 10 https://api.myassistantapp.tech/health/ready >/dev/null; then
+              v=$(curl -fsS -m 10 https://api.myassistantapp.tech/health | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))')
               echo "production version: $v"
               [ "$v" = "${{ github.sha }}" ] && exit 0
             fi

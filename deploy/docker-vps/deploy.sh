@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DEPLOY ON THE PRODUCTION VPS (backend.envisionsit.in, 189.72.146.77).
+# DEPLOY ON THE PRODUCTION VPS (api.myassistantapp.tech, 200.97.184.110; moved 2026-12-10).
 #
 # Lives at /opt/myassistant/deploy.sh. GitHub Actions runs it through a
 # forced command in root's authorized_keys, so the deploy key can do

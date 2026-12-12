@@ -1,11 +1,11 @@
-# Production VPS — backend.envisionsit.in
+# Production VPS — api.myassistantapp.tech
 
 **Production since 2026-11-14.** The app's default server and the GitHub
 deploy both point here. (The old shared host, `myassistant.wishme.today`,
 is retired and no longer deployed to.)
 
-- Host: `189.72.146.77` (Ubuntu, root, Docker Compose)
-- Domain: `backend.envisionsit.in` (Caddy gets the HTTPS certificate)
+- Host: `200.97.184.110` (Hostinger KVM 1, Mumbai, Ubuntu; since 2026-12-10). The old `189.72.146.77` only forwards `backend.envisionsit.in` here for older app builds.
+- Domains: `api.myassistantapp.tech` (app builds 269+), `backend.envisionsit.in` (older builds), `myassistantapp.tech` (website). Caddy gets the HTTPS certificates.
 - Everything lives in `/opt/myassistant/`
 
 These files are copies of the ones on the server, kept so the setup is
@@ -46,7 +46,7 @@ file to `/opt/myassistant/` by hand.
 cd /opt/myassistant
 docker compose ps
 docker compose logs backend --tail 100
-git -C <your clone> archive origin/production | ssh <sudo-user>@189.72.146.77 sudo /opt/myassistant/deploy.sh deploy
+git -C <your clone> archive origin/production | ssh <sudo-user>@200.97.184.110 sudo /opt/myassistant/deploy.sh deploy
 # roll back to the previous image:
 docker image tag myassistant-backend:previous myassistant-backend:latest
 docker compose up -d --no-build --force-recreate backend
@@ -58,7 +58,7 @@ docker compose up -d --no-build --force-recreate backend
 A push to it runs `.github/workflows/ci.yml`: module/manifest checks, the
 full test suite, the Docker image built once in CI (it must boot and report
 its sha on `/health`), then **deploy**: the image is streamed to
-`ghdeploy@189.72.146.77`, whose key may only run
+`ghdeploy@200.97.184.110`, whose key may only run
 `/usr/local/bin/myassistant-deploy` → `sudo /opt/myassistant/deploy.sh
 deploy-image <sha>` (backup, swap, `/health/ready`, rollback). **verify**
 then checks the public URL runs that sha. Other branches only test.
@@ -72,7 +72,7 @@ sudo bash deploy/docker-vps/setup-deploy-user.sh "ssh-ed25519 AAAA… github-act
 sudo install -m 700 deploy/docker-vps/deploy.sh /opt/myassistant/deploy.sh
 sudo cp deploy/docker-vps/Caddyfile /opt/myassistant/Caddyfile
 # 3. GitHub: environment "production" → secrets VPS_SSH_KEY (private half),
-#    VPS_KNOWN_HOSTS (ssh-keyscan 189.72.146.77); branch policy: production only
+#    VPS_KNOWN_HOSTS (ssh-keyscan 200.97.184.110); branch policy: production only
 ```
 
 ## One backend process only
