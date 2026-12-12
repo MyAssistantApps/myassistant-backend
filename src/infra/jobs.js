@@ -17,6 +17,15 @@ const { logger, timed, count } = require("./observability");
 const HANDLERS = new Map();
 let timer = null;
 let running = false;
+// The urgent lane (2026-12-12, SCALING_PLAN stage 1): reminder calls on
+// their own timer. The main worker runs one job at a time, so a reminder
+// call that fell due while a 10-minute research job ran waited for it,
+// even though it is claimed first. This lane claims ONLY these kinds and
+// runs beside the main worker; SKIP LOCKED keeps the two from sharing a row.
+const URGENT_KINDS = ["reminder_call", "agent_call_retry"];
+let urgentTimer = null;
+let urgentRunning = false;
+const URGENT_POLL_MS = Number(process.env.JOB_URGENT_POLL_MS) || 1000;
 
 const POLL_MS = Number(process.env.JOB_POLL_MS) || 2000;
 const MAX_ATTEMPTS = 3;
@@ -66,12 +75,13 @@ async function enqueue(kind, payload = {}, { userId = null, delayMs = 0 } = {}) 
  * Claims one job atomically. SKIP LOCKED means two backend instances never
  * pick up the same row, so this is safe to run on every replica.
  */
-async function claim() {
+async function claim({ urgentOnly = false } = {}) {
   const rows = await query(
     `UPDATE jobs SET status='running', attempts=attempts+1, updated_at=$1
       WHERE id = (
         SELECT id FROM jobs
          WHERE status='pending' AND run_after <= $1
+           AND ($2::boolean IS NOT TRUE OR kind = ANY($3::text[]))
          -- A reminder call must not wait behind research, video or
          -- document indexing (2026-12-03).
          ORDER BY (kind IN ('reminder_call','agent_call_retry')) DESC, id
@@ -79,13 +89,13 @@ async function claim() {
          LIMIT 1
       )
       RETURNING *`,
-    [Date.now()]
+    [Date.now(), urgentOnly, URGENT_KINDS]
   );
   return rows[0] || null;
 }
 
-async function runOne() {
-  const job = await claim();
+async function runOne(opts) {
+  const job = await claim(opts);
   if (!job) return false;
 
   const handler = HANDLERS.get(job.kind);
@@ -145,9 +155,9 @@ async function runOne() {
 }
 
 /** Drains the queue; used by tests and by the poller. */
-async function drain(max = 50) {
+async function drain(max = 50, opts) {
   let n = 0;
-  while (n < max && (await runOne())) n++;
+  while (n < max && (await runOne(opts))) n++;
   return n;
 }
 
@@ -217,14 +227,30 @@ function start() {
     }
   }, POLL_MS);
   if (timer.unref) timer.unref();
-  logger.info("jobs_started", { pollMs: POLL_MS, leaseMs: LEASE_MS, handlers: [...HANDLERS.keys()] });
+  if (process.env.JOB_URGENT_LANE !== "off") {
+    urgentTimer = setInterval(async () => {
+      if (urgentRunning) return;
+      urgentRunning = true;
+      try {
+        await drain(10, { urgentOnly: true });
+      } catch (e) {
+        logger.error("job_urgent_poll_failed", { error: e.message });
+      } finally {
+        urgentRunning = false;
+      }
+    }, URGENT_POLL_MS);
+    if (urgentTimer.unref) urgentTimer.unref();
+  }
+  logger.info("jobs_started", { pollMs: POLL_MS, urgentLane: Boolean(urgentTimer), leaseMs: LEASE_MS, handlers: [...HANDLERS.keys()] });
 }
 
 function stop() {
   if (timer) clearInterval(timer);
+  if (urgentTimer) clearInterval(urgentTimer);
   if (heartbeat) clearInterval(heartbeat);
   timer = null;
+  urgentTimer = null;
   heartbeat = null;
 }
 
-module.exports = { migrate, register, enqueue, drain, runOne, start, stop, reapStale, prune, HANDLERS, LEASE_MS, JOB_TIMEOUT_MS };
+module.exports = { migrate, register, enqueue, drain, runOne, start, stop, reapStale, prune, HANDLERS, LEASE_MS, JOB_TIMEOUT_MS, URGENT_KINDS };
