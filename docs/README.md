@@ -29,7 +29,7 @@ came from. Read this page first, then the document for your task.
 
 **Engineering, in order:**
 1. ~~Phone verification without voice calls~~ *(done 2026-12-03: codes by WhatsApp; needs the owner's WhatsApp setup, see OWNER_ACTIONS.md)*. SMS backup through MSG91 built 2026-12-04 (needs DLT registration, see OWNER_ACTIONS.md).
-2. A capacity gate: a waitlist with invites when the system is full.
+2. ~~A capacity gate: a waitlist with invites when the system is full~~ *(done 2026-12-12: `src/users/capacity.js`, `test:capacity`. Off until `SIGNUP_CAP_DAILY` is set on the server; waitlist and invites at `/admin-panel/api/waitlist`)*.
 3. ~~Morning briefs and date reminders selected in SQL, not user by user~~ *(done 2026-12-12, `test:scheduler-sql`)*; ~~reminder calls on their own timer~~ *(done 2026-12-12: an urgent lane in `src/infra/jobs.js`, `test:urgent-lane`; `JOB_URGENT_LANE=off` turns it off)*.
 4. Shared state out of process memory (voice sessions, call results, rate limits) so more than one server can run.
 5. Files in object storage (Cloudflare R2 or S3) and off-server backups.

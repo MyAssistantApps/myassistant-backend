@@ -560,7 +560,7 @@ async function setGender(userId, gender) {
 /** Find-or-create for social sign-in. Links by provider sub first, then email.
  *  Returns { user, created } — `created` marks a brand-new account so the
  *  app can run the sign-up interview exactly once. */
-async function upsertSocialUser({ provider, sub, email, emailVerified = false, name }, _retried = false) {
+async function upsertSocialUser({ provider, sub, email, emailVerified = false, name, admit }, _retried = false) {
   let user = await findByProvider(provider, sub);
   if (user) {
     if (name && !user.name) {
@@ -599,6 +599,8 @@ async function upsertSocialUser({ provider, sub, email, emailVerified = false, n
       return { user: await findById(existing.id), created: false };
     }
   }
+  // A new account only: the capacity gate (users/capacity.js) may refuse.
+  if (admit && !_retried) await admit({ email: verifiedEmail, name, provider });
   try {
     return {
       user: await createUser({ email: verifiedEmail, name, provider, providerSub: sub }),

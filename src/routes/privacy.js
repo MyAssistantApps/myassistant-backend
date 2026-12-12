@@ -489,8 +489,9 @@ async function deleteUserEverywhere(userId, { reason = "" } = {}) {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) throw new Error("bad user id");
 
-  const user = await one(`SELECT id, phone_number FROM users WHERE id = $1`, [uid]);
+  const user = await one(`SELECT id, phone_number, email FROM users WHERE id = $1`, [uid]);
   const phone = user?.phone_number || null;
+  const email = user?.email ? String(user.email).trim().toLowerCase() : null;
   const cols = await columnSet();
   const tables = await existingUserTables(cols);
   const report = {
@@ -628,6 +629,12 @@ async function deleteUserEverywhere(userId, { reason = "" } = {}) {
         `DELETE FROM kv WHERE k = ANY($1::text[]) OR k LIKE ANY($2::text[])`,
         [KV_EXACT.map((p) => `${p}:${uid}`), KV_PREFIX.map((p) => `${p}:${uid}:%`)]);
       count("kv (their keys)", r.rowCount);
+    }
+
+    // Their place on the waitlist (users/capacity.js) is keyed by email.
+    if (email && cols.has("waitlist.email")) {
+      const r = await client.query(`DELETE FROM waitlist WHERE email = $1`, [email]);
+      count("waitlist", r.rowCount);
     }
 
     const u = await client.query(`DELETE FROM users WHERE id = $1`, [uid]);

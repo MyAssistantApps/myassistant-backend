@@ -20,6 +20,7 @@ const { createRemoteJWKSet, jwtVerify } = require("jose");
 const db = require("../db");
 const { verifySession } = require("../middleware/auth");
 const loginGuard = require("../services/loginGuard");
+const capacity = require("../users/capacity");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const SESSION_DAYS = 30;
@@ -62,6 +63,13 @@ router.post("/signup", async (req, res) => {
   }
   if (await db.findByEmail(email)) {
     return res.status(409).json({ error: "An account already exists for this email address. Please sign in instead." });
+  }
+  // When the system is full, a new person joins the waitlist (users/capacity.js).
+  try {
+    await capacity.admit({ email, name, provider: "email" });
+  } catch (e) {
+    if (e instanceof capacity.CapacityFull) return res.status(503).json({ error: e.message, code: e.code });
+    throw e;
   }
   let user;
   try {
@@ -153,9 +161,11 @@ router.post("/google", async (req, res) => {
       email: p.email,
       emailVerified: p.email_verified === true,
       name: p.name,
+      admit: capacity.admit,
     });
     respond(res, user, created);
   } catch (e) {
+    if (e instanceof capacity.CapacityFull) return res.status(503).json({ error: e.message, code: e.code });
     console.error("Google verifyIdToken error:", String((e && e.message) || e).slice(0, 200));
     res.status(401).json({ error: "Unable to confirm your Google sign-in. Please try again." });
   }
@@ -183,9 +193,11 @@ router.post("/apple", async (req, res) => {
       // Apple only sends the name on FIRST sign-in, and only to the app —
       // the app forwards it here so we don't lose it.
       name: typeof name === "string" ? name.trim().slice(0, 100) : null,
+      admit: capacity.admit,
     });
     respond(res, user, created);
-  } catch {
+  } catch (e) {
+    if (e instanceof capacity.CapacityFull) return res.status(503).json({ error: e.message, code: e.code });
     res.status(401).json({ error: "Unable to confirm your Apple sign-in. Please try again." });
   }
 });

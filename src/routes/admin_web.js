@@ -1686,6 +1686,23 @@ router.put("/api/flags", async (req, res) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Waitlist (users/capacity.js): who is waiting; invite the oldest      */
+/* ------------------------------------------------------------------ */
+
+const capacity = require("../users/capacity");
+
+router.get("/api/waitlist", async (req, res) => {
+  res.json(await capacity.list({ limit: req.query.limit }));
+});
+
+// { count: 20 } invites the 20 who waited longest; { emails: [...] } those.
+router.post("/api/waitlist/invite", async (req, res) => {
+  const body = req.body || {};
+  const invited = await capacity.invite({ count: body.count, emails: body.emails });
+  res.json({ ok: true, invited });
+});
+
+/* ------------------------------------------------------------------ */
 /* Broadcast push                                                      */
 /* ------------------------------------------------------------------ */
 
