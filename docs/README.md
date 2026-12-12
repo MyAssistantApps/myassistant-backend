@@ -30,12 +30,12 @@ came from. Read this page first, then the document for your task.
 **Engineering, in order:**
 1. ~~Phone verification without voice calls~~ *(done 2026-12-03: codes by WhatsApp; needs the owner's WhatsApp setup, see OWNER_ACTIONS.md)*. SMS backup through MSG91 built 2026-12-04 (needs DLT registration, see OWNER_ACTIONS.md).
 2. A capacity gate: a waitlist with invites when the system is full.
-3. Morning briefs and date reminders selected in SQL, not user by user; reminder calls on their own timer.
+3. ~~Morning briefs and date reminders selected in SQL, not user by user~~ *(done 2026-12-12, `test:scheduler-sql`)*; ~~reminder calls on their own timer~~ *(done 2026-12-12: an urgent lane in `src/infra/jobs.js`, `test:urgent-lane`; `JOB_URGENT_LANE=off` turns it off)*.
 4. Shared state out of process memory (voice sessions, call results, rate limits) so more than one server can run.
 5. Files in object storage (Cloudflare R2 or S3) and off-server backups.
-6. Paywall at the moment of need; low-credit and trial-ending notifications.
-7. Win-back notification after 3 and 7 quiet days; Play in-app review prompt after a success.
-8. Sign-in screen in the user's language.
+6. ~~Paywall at the moment of need; low-credit and trial-ending notifications~~ *(done 2026-12-12: `src/billing/notices.js`, `test:notices`; in the app every 402 offers Add Credits and the notices open Wallet)*.
+7. ~~Win-back notification after 3 and 7 quiet days~~ *(done 2026-12-12, same file; `WINBACK=off` turns it off)*. Play in-app review prompt after a success is still to do (needs the `in_app_review` package).
+8. ~~Sign-in screen in the user's language~~ *(done 2026-12-12: the app's `lib/screens/auth/auth_strings.dart`, six languages)*.
 
 ## House rules for these docs
 - The repository is **public**. Never write keys, passwords, personal data,
