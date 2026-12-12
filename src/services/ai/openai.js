@@ -684,6 +684,11 @@ async function realtimeClientSecret({ voice, instructions = "", tools = [], mode
   const lang = String(language || "").slice(0, 2).toLowerCase();
   const j = await call("/realtime/client_secrets", {
     body: {
+      // A SHORT-LIVED KEY (2026-12-12): the phone opens its session the
+      // moment the key arrives, so it only has to live that long. OpenAI's
+      // default is 10 minutes; a key copied off a phone was usable that
+      // long. The open session itself is not cut short by this.
+      expires_after: { anchor: "created_at", seconds: realtimeKeyTtlSeconds() },
       session: {
         type: "realtime", model: m,
         // One instruction text: the realtime session has no turn layout.
@@ -726,6 +731,12 @@ async function realtimeClientSecret({ voice, instructions = "", tools = [], mode
   const value = j.value || (j.client_secret && j.client_secret.value) || "";
   if (!value) throw new OpenAIError("openai realtime: no client secret in the answer", 0, JSON.stringify(j).slice(0, 200));
   return { value, expiresAt: Number(j.expires_at || (j.client_secret && j.client_secret.expires_at) || 0), model: m };
+}
+
+/** Seconds a live-voice key stays usable: OPENAI_RT_KEY_TTL_S, 30-600, default 120. */
+function realtimeKeyTtlSeconds() {
+  const n = Math.round(Number(env("OPENAI_RT_KEY_TTL_S", "120")));
+  return Number.isFinite(n) ? Math.max(30, Math.min(600, n)) : 120;
 }
 
 /** One person to OpenAI's abuse checks, never their id itself. */

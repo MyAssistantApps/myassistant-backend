@@ -249,6 +249,30 @@ router.post("/screen/step", async (req, res) => {
 });
 
 /** A short-lived key for the phone's own realtime voice session (Phase C). */
+/**
+ * The tools a phone asks its live session to have, bounded (2026-12-12):
+ * at most LIVE_TOOLS_MAX entries (default 200, today's app sends far
+ * fewer) and 256 KB in all, so a doctored request cannot hand OpenAI an
+ * arbitrarily large session at our cost. Over the limit: the first ones
+ * that fit are kept and the cut is logged, never a failed voice session.
+ */
+function liveTools(raw) {
+  if (!Array.isArray(raw)) return [];
+  const max = Math.max(1, Number(process.env.LIVE_TOOLS_MAX) || 200);
+  const out = [];
+  let bytes = 0;
+  for (const t of raw) {
+    if (out.length >= max) break;
+    if (!t || typeof t !== "object") continue;
+    const size = Buffer.byteLength(JSON.stringify(t));
+    if (bytes + size > 256 * 1024) break;
+    bytes += size;
+    out.push(t);
+  }
+  if (out.length < raw.length) console.warn(`ai: live tools cut from ${raw.length} to ${out.length}`);
+  return out;
+}
+
 router.post("/realtime/secret", async (req, res) => {
   const uid = userOf(req, res);
   if (!uid) return;
@@ -271,7 +295,7 @@ router.post("/realtime/secret", async (req, res) => {
         ? b.voice.trim().toLowerCase()
         : require("./proxy").voiceOf(profile),
       instructions: (VOICE_STYLE + "\n\n" + String(b.instructions || "")).slice(0, 60_000),
-      tools: Array.isArray(b.tools) ? b.tools : [],
+      tools: liveTools(b.tools),
     });
     res.json({ value: out.value, expiresAt: out.expiresAt, model: out.model });
   } catch (e) {
@@ -320,5 +344,6 @@ router.get("/voices/:id/greeting-v6", serveGreeting);
 
 // Connected apps' voice sessions speak the same way (src/platform/voice.js).
 router.VOICE_STYLE = VOICE_STYLE;
+router.liveTools = liveTools;
 
 module.exports = router;
