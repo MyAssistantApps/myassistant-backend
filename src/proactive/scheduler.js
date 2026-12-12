@@ -698,6 +698,8 @@ async function sweep() {
     sweepHearingReminders(),
     // Monday morning: what the assistant did for a practice last week.
     require("./weeklyReport").sweep(),
+    // Plan ending, credits running low, and win-back after a quiet spell.
+    require("../billing/notices").sweep(),
   ]);
   // One name per sweep, in order — it used to unpack six results into four
   // names, so "briefs" logged the recall count and "fares" the meetings.
@@ -749,5 +751,5 @@ module.exports = {
   sweepCommitments, sweepPatientRecalls, sweepMeetings, sweepFares, sweepMorningBriefs,
   sweepPersonDates, sweepMomentum, everyUser,
   buildBrief, morningBody,
-  inQuietHours, localHour, reminderCallHours,
+  inQuietHours, localHour, reminderCallHours, tzOffsetOf,
 };
