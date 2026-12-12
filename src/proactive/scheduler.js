@@ -285,6 +285,19 @@ function tzOffsetOf(u) {
   return Number.isFinite(n) && Math.abs(n) <= 840 && u?.timezone !== "" ? n : 330;
 }
 
+/**
+ * The user's local wall-clock time, in SQL, with the same rule as
+ * tzOffsetOf(): tz_offset_min when it is a real offset, else a numeric
+ * users.timezone, else IST. Used by the sweeps to select only the users a
+ * sweep is due for. Column names are fixed text, never user input.
+ */
+const EFFECTIVE_OFFSET_SQL = `COALESCE(
+    CASE WHEN u.tz_offset_min BETWEEN -840 AND 840 THEN u.tz_offset_min::numeric END,
+    CASE WHEN btrim(u.timezone) ~ '^[+-]?[0-9]+([.][0-9]+)?$'
+          AND abs(btrim(u.timezone)::numeric) <= 840 THEN btrim(u.timezone)::numeric END,
+    330)`;
+const LOCAL_NOW_SQL = `((now() AT TIME ZONE 'UTC') + ${EFFECTIVE_OFFSET_SQL} * INTERVAL '1 minute')`;
+
 function localDateKey(tzOffsetMin) {
   return new Date(Date.now() + tzOffsetMin * 60_000).toISOString().slice(0, 10);
 }
@@ -333,9 +346,19 @@ function quietMorningLine() {
 async function sweepMorningBriefs() {
   if (process.env.MORNING_BRIEF === "off") return 0;
 
+  // SELECTED IN SQL (2026-12-12): only users whose local hour is inside
+  // their brief window today and who have not had today's brief. The scan
+  // used to load every user with a push token each tick and test them one
+  // by one — fine at hundreds, minutes of queries at lakhs. The checks in
+  // the loop below stay: SQL narrows, JavaScript still decides.
   const users = await everyUser(
-    `SELECT id, name, fcm_token, timezone, tz_offset_min, brief_hour, brief_push FROM users
-      WHERE fcm_token IS NOT NULL AND fcm_token <> ''`
+    `SELECT id, name, fcm_token, timezone, tz_offset_min, brief_hour, brief_push FROM (
+       SELECT u.*, ${LOCAL_NOW_SQL} AS local_now FROM users u
+        WHERE u.fcm_token IS NOT NULL AND u.fcm_token <> '' AND u.brief_push <> 0
+     ) t
+      WHERE EXTRACT(HOUR FROM local_now) >= COALESCE(brief_hour, ${Number(MORNING_HOUR) || 0})
+        AND EXTRACT(HOUR FROM local_now) <  COALESCE(brief_hour, ${Number(MORNING_HOUR) || 0}) + ${Number(MORNING_WINDOW_H) || 0}
+        AND NOT EXISTS (SELECT 1 FROM kv WHERE kv.k = 'morning:' || t.id || ':' || to_char(local_now, 'YYYY-MM-DD'))`
   ).catch((e) => { console.warn("morning brief sweep: user scan failed —", e.message); return []; });
   if (!users.length) return 0;
 
@@ -411,9 +434,19 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 async function sweepPersonDates() {
+  // SELECTED IN SQL (2026-12-12): only users in daytime (8:00-21:00 local)
+  // who have a saved date TOMORROW in their own time zone. It used to scan
+  // every user with a push token, one query each. The loop's checks stay.
   const users = await everyUser(
-    `SELECT id, fcm_token, timezone, tz_offset_min FROM users
-      WHERE fcm_token IS NOT NULL AND fcm_token <> ''`
+    `SELECT id, fcm_token, timezone, tz_offset_min FROM (
+       SELECT u.*, ${LOCAL_NOW_SQL} AS local_now FROM users u
+        WHERE u.fcm_token IS NOT NULL AND u.fcm_token <> ''
+     ) t
+      WHERE EXTRACT(HOUR FROM local_now) >= 8 AND EXTRACT(HOUR FROM local_now) < 21
+        AND EXISTS (SELECT 1 FROM person_dates pd
+                     WHERE pd.user_id = t.id
+                       AND pd.month = EXTRACT(MONTH FROM local_now + INTERVAL '1 day')
+                       AND pd.day   = EXTRACT(DAY   FROM local_now + INTERVAL '1 day'))`
   ).catch((e) => { console.warn("date reminder sweep: user scan failed —", e.message); return []; });
   let sent = 0;
 
