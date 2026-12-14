@@ -4,6 +4,8 @@
  * GET    /profile                 user + remembered facts
  * GET    /profile/full            profile incl. assistant identity (Settings)
  * PUT    /profile/details         structured onboarding fields
+ * GET    /profile/notifications   which optional notifications arrive
+ * PUT    /profile/notifications   { id, on }
  * POST   /profile/profession/resolve  free-text profession -> workspace
  * PUT    /profile/assistant       assistant name / gender / voice / style
  * GET|POST|DELETE /profile/instructions   standing rules
@@ -57,6 +59,26 @@ router.put("/details", async (req, res) => {
     if (now !== null) await require("../listings/store").unpublishIfNotPro(uid, now).catch(() => {});
   }
   res.json(p);
+});
+
+// Which optional notifications arrive (users/notifyPrefs.js, 2026-12-14).
+router.get("/notifications", async (req, res) => {
+  const uid = uidOf2(req);
+  if (!uid) return res.status(401).json({ error: "sign in" });
+  const p = await require("../users/notifyPrefs").get(uid);
+  if (!p) return res.status(404).json({ error: "No such account." });
+  res.json(p);
+});
+router.put("/notifications", async (req, res) => {
+  const uid = uidOf2(req);
+  if (!uid) return res.status(401).json({ error: "sign in" });
+  const { id, on } = req.body || {};
+  if (typeof on !== "boolean") return res.status(400).json({ error: "on must be true or false" });
+  try {
+    res.json(await require("../users/notifyPrefs").set(uid, String(id || ""), on));
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.status ? e.message : "Unable to save the setting. Please try again." });
+  }
 });
 
 // "What do you do?" in the user's own words → the workspace it maps to.

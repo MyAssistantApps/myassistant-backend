@@ -35,6 +35,11 @@ async function send(fcmToken, title, body, data, opts = {}) {
   init();
   if (!initialized) return { ok: false, stale: false, skipped: true, error: "push not configured on this server" };
   if (!fcmToken) return { ok: false, stale: false, skipped: true, error: "no device token" };
+  // An optional kind the user switched off in Settings → Notifications
+  // (users/notifyPrefs.js, 2026-12-14). Reminders and messages never are.
+  if (!opts.ignorePrefs && await require("../users/notifyPrefs").blocked(fcmToken, data)) {
+    return { ok: false, stale: false, skipped: true, error: "turned off by the user" };
+  }
 
   const message = {
     // No title and no body = a silent data-only push (the app refreshes a
