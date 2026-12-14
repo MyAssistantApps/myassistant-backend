@@ -5,6 +5,8 @@
  * POST /auth/login   { email, password }              → { token, user }
  * POST /auth/google  { idToken }                      → { token, user }
  * POST /auth/apple   { identityToken, name? }         → { token, user }
+ * POST /auth/forgot  { email }  a code to the account's verified phone
+ * POST /auth/reset   { email, code, password }        → { token, user }
  * GET  /auth/me      (Authorization: Bearer <token>)  → { user }
  *
  * All flows end the same way: we issue OUR OWN session JWT (30 days).
@@ -110,6 +112,62 @@ router.post("/login", async (req, res) => {
   }
   loginGuard.succeeded(email);
   respond(res, user);
+});
+
+// ---------------- FORGOT PASSWORD (2026-12-14) ----------------
+//
+// An email account proves it is yours with the phone number it verified:
+// a 6-digit code reaches that number the same way phone verification does
+// (services/callCode.js: WhatsApp, SMS or a call that reads it out; HMAC'd,
+// 10 minutes, 5 tries). The answer to /forgot is the same whether or not
+// the account exists, so it does not tell anyone which emails have one.
+const FORGOT_SENT = "If this email address has an account with a verified phone number, a 6-digit code is on its way to that number.";
+const RESET_BAD = "The code is not correct or has expired. Please request a new code.";
+const forgotByIp = require("express-rate-limit")({
+  windowMs: 24 * 3600 * 1000, max: 10, standardHeaders: false, legacyHeaders: false,
+  message: { error: "Too many password reset requests from this network today. Please try again tomorrow." },
+});
+
+router.post("/forgot", forgotByIp, async (req, res) => {
+  const email = String(req.body?.email || "").trim();
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Please enter a valid email address." });
+  const callCode = require("../services/callCode");
+  // Checked before the account, so the answer is the same for everyone.
+  if (!callCode.channels().length) return res.status(503).json({ error: "Password reset is unavailable right now. Please try again later." });
+  const user = await db.findByEmail(email).catch(() => null);
+  if (user && user.password_hash && user.phone_number && user.status !== "paused") {
+    // A limit reached stays silent too: an answer only an account gets would tell.
+    await callCode.start(user.id, user.phone_number)
+      .catch((e) => console.warn("[auth] forgot: code not sent:", e && e.message));
+  }
+  res.json({ ok: true, message: FORGOT_SENT });
+});
+
+router.post("/reset", async (req, res) => {
+  const email = String(req.body?.email || "").trim();
+  const { code, password } = req.body || {};
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Please enter a valid email address." });
+  if (typeof password !== "string" || password.length < 8) {
+    return res.status(400).json({ error: "Password must contain at least 8 characters." });
+  }
+  const user = await db.findByEmail(email).catch(() => null);
+  if (!user || !user.password_hash || !user.phone_number) {
+    await bcrypt.compare(password, DUMMY_HASH); // same time either way
+    return res.status(400).json({ error: RESET_BAD });
+  }
+  const v = await require("../services/callCode").check(user.id, user.phone_number, code);
+  if (!v.ok) return res.status(400).json({ error: /6-digit/.test(v.error || "") ? v.error : RESET_BAD });
+  if (user.status === "paused") {
+    return res.status(403).json({ error: "This account has been paused. Please contact support for assistance." });
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  // A new password signs out every other device (anyone who knew the old one).
+  await db.run("UPDATE users SET password_hash = $2, sessions_valid_after = $3 WHERE id = $1",
+    [user.id, await bcrypt.hash(password, 10), nowSec + 1]);
+  loginGuard.succeeded(email);
+  try { require("../audit/log").record(user.id, "auth.password_reset", "Password reset with a code sent to the verified phone"); } catch (_) {}
+  const token = jwt.sign({ uid: user.id, iat: nowSec + 1 }, JWT_SECRET, { expiresIn: `${SESSION_DAYS}d` });
+  res.json({ token, user: db.publicUser(user), isNew: false });
 });
 
 // ---------------- GOOGLE ----------------

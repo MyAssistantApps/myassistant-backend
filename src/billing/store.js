@@ -61,6 +61,8 @@ function migrate() {
         paid_at      BIGINT  NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_worders_user ON wallet_orders(user_id, id DESC);
+      -- Paise refunded so far: refunds come one at a time (2026-12-14).
+      ALTER TABLE wallet_orders ADD COLUMN IF NOT EXISTS refunded_paise BIGINT NOT NULL DEFAULT 0;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_worders_provider ON wallet_orders(provider, provider_id) WHERE provider_id <> '';
       CREATE TABLE IF NOT EXISTS billing_settings (
         key TEXT PRIMARY KEY, value JSONB NOT NULL, updated_at BIGINT NOT NULL
@@ -213,6 +215,68 @@ async function orderByProvider(providerId) {
   return one("SELECT * FROM wallet_orders WHERE provider = 'razorpay' AND provider_id = $1", [String(providerId)]);
 }
 
+/** A payment page that expired or was cancelled unpaid: the order is closed (2026-12-14). */
+async function expireOrder(providerId) {
+  await migrate();
+  return one(
+    `UPDATE wallet_orders SET status = 'expired'
+      WHERE provider = 'razorpay' AND provider_id = $1 AND status = 'created' RETURNING *`,
+    [String(providerId)]);
+}
+async function orderByPayment(paymentId) {
+  await migrate();
+  return one("SELECT * FROM wallet_orders WHERE provider = 'razorpay' AND payment_id = $1 AND payment_id <> ''", [String(paymentId)]);
+}
+
+/**
+ * A refund (2026-12-14): the credits it paid for are taken back, once per
+ * refund id. A pack's from what is left of bought credits; a plan's from
+ * its month, and a full refund ends the plan. Never below zero: credits
+ * already used stay used. Returns the credits taken, or null if done before.
+ */
+async function reverseOrder(order, { credits, kind, paise, ref, what }) {
+  await migrate();
+  return tx(async (c) => {
+    if ((await c.query("SELECT 1 FROM wallet_ledger WHERE ref = $1", [ref])).rows[0]) return null;
+    const uid = Number(order.user_id);
+    const o = (await c.query("UPDATE wallet_orders SET refunded_paise = LEAST(amount_paise, refunded_paise + $2) WHERE id = $1 RETURNING *",
+      [order.id, Math.round(paise)])).rows[0];
+    const full = Number(o.refunded_paise) >= Number(o.amount_paise);
+    const w = (await c.query("SELECT * FROM wallets WHERE user_id = $1 FOR UPDATE", [uid])).rows[0];
+    let taken = 0;
+    if (w && kind === "pack") {
+      taken = Math.min(Math.round(credits), Number(w.pack_left));
+      await c.query("UPDATE wallets SET pack_left = pack_left - $2, updated_at = $3 WHERE user_id = $1", [uid, taken, Date.now()]);
+    } else if (w && kind === "plan") {
+      taken = Math.min(Math.round(credits), Number(w.monthly_left));
+      if (full && w.plan === order.sku) {
+        await c.query("UPDATE wallets SET plan = 'free', monthly_left = 0, period_end = 0, updated_at = $2 WHERE user_id = $1", [uid, Date.now()]);
+        taken = Number(w.monthly_left);
+      } else {
+        await c.query("UPDATE wallets SET monthly_left = monthly_left - $2, updated_at = $3 WHERE user_id = $1", [uid, taken, Date.now()]);
+      }
+    }
+    await note(c, uid, "refund", -taken, what, ref);
+    await c.query("UPDATE wallet_orders SET status = $2 WHERE id = $1", [order.id, full ? "refunded" : "part_refunded"]);
+    return { taken, full };
+  });
+}
+
+/** The user's own payments, newest first (the Wallet's Payments list). */
+async function ordersOf(userId, limit = 20) {
+  await migrate();
+  return query(
+    `SELECT id, sku, amount_paise, refunded_paise, provider, status, created_at, paid_at FROM wallet_orders
+      WHERE user_id = $1 AND status <> 'failed' ORDER BY id DESC LIMIT $2`,
+    [Number(userId), Math.max(1, Math.min(50, limit))]);
+}
+async function orderOf(userId, id) {
+  await migrate();
+  return one(
+    "SELECT id, sku, amount_paise, refunded_paise, provider, status, created_at, paid_at FROM wallet_orders WHERE id = $1 AND user_id = $2",
+    [Number(id), Number(userId)]);
+}
+
 /* ---------------- settings the owner changes without a deploy ---------------- */
 let cache = { at: 0, map: new Map() };
 async function settings(force = false) {
@@ -253,6 +317,7 @@ module.exports = {
   migrate, indiaDay, get, spend, addPack, setPlan, ledger,
   createOrder, attachOrder, failOrder, claimPaid, orderByProvider,
   claimPlayOrder, orderByToken, unclaimOrder,
+  expireOrder, orderByPayment, reverseOrder, ordersOf, orderOf,
   settings, setSetting, totals,
   USER_TABLES: [["wallets", "user_id"], ["wallet_ledger", "user_id"]],
 };

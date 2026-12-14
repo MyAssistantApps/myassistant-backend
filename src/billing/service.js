@@ -193,7 +193,38 @@ async function summary(userId) {
       freeDaily: p.freeDaily, liveVoice: Boolean(p.liveVoice), blurb: p.blurb || "" })),
     packs,
     activity: rows.map((r) => ({ id: Number(r.id), at: Number(r.at), kind: r.kind, credits: Number(r.credits), what: r.what })),
+    // Payments in rupees (2026-12-14): what was paid, when, and how it went.
+    orders: await ordersFor(userId, 10).catch(() => []),
   };
+}
+
+/** The user's payments, in words the Wallet shows. */
+async function ordersFor(userId, limit = 20) {
+  const rows = await store.ordersOf(userId, limit);
+  const out = [];
+  for (const o of rows) out.push(await orderView(o));
+  return out;
+}
+async function orderView(o) {
+  const item = await skuOf(o.sku).catch(() => null);
+  return {
+    id: Number(o.id), name: item ? item.name : String(o.sku), amountPaise: Number(o.amount_paise),
+    refundedPaise: Number(o.refunded_paise) || 0,
+    status: String(o.status), via: o.provider === "play" ? "Google Play" : "Razorpay",
+    at: Number(o.created_at), paidAt: Number(o.paid_at) || 0,
+  };
+}
+/** One of the user's payments (the app asks while the payment page is open). */
+async function orderStatus(userId, id) {
+  const o = await store.orderOf(userId, id);
+  return o ? orderView(o) : null;
+}
+
+/** Where the payment page sends the user when they have paid (routes: /wallet-return). */
+function returnUrl(orderId) {
+  // Not PUBLIC_BASE_URL: production's still names the old address.
+  const base = String(process.env.WALLET_RETURN_BASE || "https://api.myassistantapp.tech").replace(/\/+$/, "");
+  return `${base}/wallet-return?order=${Number(orderId)}`;
 }
 
 /* ---------------- buying ---------------- */
@@ -227,6 +258,9 @@ async function buy(userId, sku, { fetchImpl = fetch } = {}) {
   if (!item) throw new BuyError("sku", "That plan or pack does not exist.");
   const order = await store.createOrder({ userId, sku: item.id, amountPaise: item.pricePaise });
   const c = rzp();
+  // Razorpay emails its receipt when it knows the address (2026-12-14).
+  const who = await require("../db").one("SELECT name, email FROM users WHERE id = $1", [Number(userId)]).catch(() => null);
+  const email = who && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(who.email || "")) ? String(who.email) : "";
   try {
     const res = await fetchImpl("https://api.razorpay.com/v1/payment_links", {
       method: "POST",
@@ -238,7 +272,9 @@ async function buy(userId, sku, { fetchImpl = fetch } = {}) {
         description: `MyAssistant: ${item.name}`.slice(0, 200),
         reference_id: `wallet-${order.id}`,
         expire_by: Math.floor(Date.now() / 1000) + 30 * 60,
-        notify: { sms: false, email: false }, reminder_enable: false,
+        ...(email ? { customer: { email, ...(who.name ? { name: String(who.name).slice(0, 60) } : {}) } } : {}),
+        notify: { sms: false, email: Boolean(email) }, reminder_enable: false,
+        callback_url: returnUrl(order.id), callback_method: "get",
         notes: { purpose: "wallet", order_id: String(order.id), sku: item.id },
       }),
     });
@@ -259,7 +295,16 @@ async function buy(userId, sku, { fetchImpl = fetch } = {}) {
  * credits are added once, and only for the full amount.
  */
 async function onWebhook(event) {
-  if (!event || event.event !== "payment_link.paid") return null;
+  if (!event) return null;
+  // Closed unpaid: the order stops counting as open (2026-12-14).
+  if (event.event === "payment_link.expired" || event.event === "payment_link.cancelled") {
+    const link = event.payload?.payment_link?.entity;
+    if (!link || !link.id || !(await store.orderByProvider(link.id))) return null;
+    const closed = await store.expireOrder(link.id);
+    return { order: closed ? Number(closed.id) : null, expired: Boolean(closed) };
+  }
+  if (event.event === "refund.processed" || event.event === "refund.created") return onRefund(event);
+  if (event.event !== "payment_link.paid") return null;
   const link = event.payload?.payment_link?.entity;
   const pay = event.payload?.payment?.entity;
   if (!link || !link.id) return null;
@@ -280,6 +325,32 @@ async function onWebhook(event) {
   else await store.addPack(claimed.user_id, item.credits, { what: item.name, ref });
   notify(claimed.user_id, "Credits Added", `${item.name} is active. ${item.credits.toLocaleString("en-IN")} credits were added to your wallet.`);
   return { order: Number(claimed.id), credited: true, userId: Number(claimed.user_id) };
+}
+
+/**
+ * A refund from the Razorpay dashboard (2026-12-14): the credits it paid
+ * for are taken back once, in proportion to the amount refunded.
+ */
+async function onRefund(event) {
+  const r = event.payload?.refund?.entity;
+  if (!r || !r.payment_id || !r.id) return null;
+  const order = await store.orderByPayment(r.payment_id);
+  if (!order) return null; // not a wallet payment
+  if (event.event === "refund.created" && r.status !== "processed") return { order: Number(order.id), pending: true };
+  const item = await skuOf(order.sku);
+  if (!item) return { order: Number(order.id), reversed: 0 };
+  const amount = Number(order.amount_paise) || 1;
+  const refunded = Math.min(amount, Number(r.amount) || 0);
+  const credits = Math.round(item.credits * (refunded / amount));
+  const done = await store.reverseOrder(order, {
+    credits, kind: item.kind, paise: refunded, ref: `refund-${r.id}`,
+    what: `Refund: ${item.name}`,
+  });
+  if (done === null) return { order: Number(order.id), repeat: true };
+  const { taken, full } = done;
+  notify(order.user_id, "Refund Processed",
+    `Your payment for ${item.name} was refunded. ${taken.toLocaleString("en-IN")} credits were removed from your wallet.`);
+  return { order: Number(order.id), reversed: taken, full };
 }
 
 function notify(userId, title, body) {
@@ -304,4 +375,5 @@ async function grant(userId, { plan, credits, days, note }) {
 module.exports = {
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
   summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
+  ordersFor, orderStatus, returnUrl,
 };

@@ -324,6 +324,10 @@ app.use("/contacts", appAuth, require("./routes/contacts"));
   app.get("/privacy", legalPages.privacy);
   app.get("/terms", legalPages.terms);
   app.get(["/affiliate-disclosure", "/disclosure"], legalPages.disclosure);
+  app.get(["/refunds", "/refund-policy", "/cancellation-policy"], legalPages.refunds);
+  app.get("/pricing", legalPages.pricing);
+  // Where Razorpay sends a buyer after paying (billing/service.js returnUrl).
+  app.get("/wallet-return", require("./billing/return_page"));
 }
 app.use("/privacy", appAuth, require("./routes/privacy"));
 

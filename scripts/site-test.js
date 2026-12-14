@@ -43,7 +43,7 @@ function get(port, p) {
       assert.strictEqual(r.status, 200);
       assert.match(r.type, /text\/html/);
       assert.match(r.body, /<title>[^<]+MyAssistant|<title>MyAssistant/);
-      for (const l of ["/legal/privacy", "/legal/terms", "/legal/delete-account", "/contact"]) {
+      for (const l of ["/legal/privacy", "/legal/terms", "/legal/delete-account", "/legal/pricing", "/legal/refunds", "/contact"]) {
         assert.ok(r.body.includes(`href="${l}"`), `missing link ${l}`);
       }
       assert.ok(r.body.includes("As an Amazon Associate"), "affiliate disclosure missing");
@@ -60,7 +60,7 @@ function get(port, p) {
 
   await test("every local link and asset on every page exists", async () => {
     const pages = fs.readdirSync(DIR).filter((f) => f.endsWith(".html"));
-    const known = new Set(PAGES.concat(["/legal/privacy", "/legal/terms", "/legal/delete-account"]));
+    const known = new Set(PAGES.concat(["/legal/privacy", "/legal/terms", "/legal/delete-account", "/legal/pricing", "/legal/refunds"]));
     for (const f of pages) {
       const html = fs.readFileSync(path.join(DIR, f), "utf8");
       for (const [, url] of html.matchAll(/(?:href|src)="(\/[^"#?]*)/g)) {
@@ -83,6 +83,43 @@ function get(port, p) {
       assert.strictEqual(inline.length, 0, `${f} has an inline script, which helmet's CSP blocks`);
     }
   });
+
+  // Pages a payment gateway's reviewer asks for, and the page a buyer
+  // returns to after paying (2026-12-14).
+  {
+    const legal = express();
+    legal.use("/legal", require("../src/routes/legal"));
+    legal.get("/wallet-return", require("../src/billing/return_page"));
+    const s2 = legal.listen(0);
+    const p2 = s2.address().port;
+    await test("the refund and cancellation policy says how refunds work and whom to write to", async () => {
+      const r = await get(p2, "/legal/refunds");
+      assert.strictEqual(r.status, 200);
+      assert.match(r.body, /Refund and Cancellation Policy/);
+      assert.match(r.body, /does not renew by itself/);
+      assert.match(r.body, /5 to 7 working days/);
+      assert.match(r.body, /mailto:/);
+    });
+    await test("the pricing page lists every paid plan and pack with its rupee price", async () => {
+      const r = await get(p2, "/legal/pricing");
+      assert.strictEqual(r.status, 200);
+      const { DEFAULTS } = require("../src/billing/service");
+      for (const p of DEFAULTS.plans.filter((x) => x.pricePaise > 0)) {
+        assert.ok(r.body.includes(p.name), `missing plan ${p.name}`);
+        assert.ok(r.body.includes("₹" + (p.pricePaise / 100).toLocaleString("en-IN")), `missing price of ${p.name}`);
+      }
+      for (const p of DEFAULTS.packs) assert.ok(r.body.includes("₹" + (p.pricePaise / 100).toLocaleString("en-IN")));
+      assert.ok(r.body.includes('href="/legal/refunds"'));
+    });
+    await test("the page after paying sends the buyer back to the app and shows nothing about the order", async () => {
+      const r = await get(p2, "/wallet-return?order=123");
+      assert.strictEqual(r.status, 200);
+      assert.match(r.body, /Return to MyAssistant/);
+      assert.match(r.body, /intent:\/\/wallet#Intent;scheme=myassistant;package=com\.myassistant\.myassistant;/);
+      assert.ok(!r.body.includes("123"), "the order id is not echoed");
+    });
+    s2.close();
+  }
 
   server.close();
   console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}\n`);

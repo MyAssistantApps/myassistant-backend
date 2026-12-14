@@ -6,6 +6,8 @@
  *                        with or without the app (the "account deletion
  *                        URL" Google Play's Data safety form asks for)
  *   GET /legal/affiliate-disclosure   How we earn from store links
+ *   GET /legal/refunds   Refund and cancellation policy (plans, packs)
+ *   GET /legal/pricing   What plans and packs cost (from the live tables)
  *
  * The same pages answer at /privacy, /terms and /affiliate-disclosure
  * (server.js), the addresses an affiliate network's reviewer types
@@ -184,7 +186,7 @@ const TERMS = `
 <p>Documents, notes, finance entries and other content you save remain yours. You grant us only the licence needed to store and process them to provide the service to you. Images and drafts the assistant generates for you are yours to use; you are responsible for how you use them.</p>
 
 <h2>7. Fees and shopping links</h2>
-<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Store links and offers marked Partner Offer may earn us a commission from the store at no extra cost to you; listings marked Sponsored are paid placements. Offers, prices and cashback are set by the stores and may change; the store is responsible for what it sells.{{AMAZON}}</p>
+<p>Core features are free. Paid plans and credits, where offered, show their price and terms in the app before you are charged; purchases made in the Google Play version are processed by Google Play. Refunds and cancellations follow our <a href="/legal/refunds">Refund and Cancellation Policy</a>. Store links and offers marked Partner Offer may earn us a commission from the store at no extra cost to you; listings marked Sponsored are paid placements. Offers, prices and cashback are set by the stores and may change; the store is responsible for what it sells.{{AMAZON}}</p>
 
 <h2>8. Liability</h2>
 <p>The service is provided "as is". To the maximum extent permitted by law, ${ENTITY} is not liable for indirect or consequential losses, or for outcomes of acting on AI-generated output contrary to Section 3. Our total liability for any claim is limited to the amount you paid us in the 12 months before the claim (or ₹1,000 if you paid nothing). Nothing in these terms limits liability that cannot be limited under law.</p>
@@ -315,8 +317,78 @@ router.get("/delete-account", (_req, res) => {
   res.send(shell("Delete Your Account", DELETE_ACCOUNT));
 });
 
+// What a payment gateway's reviewer and a buyer need to see (2026-12-14):
+// how refunds and cancellations work, and what each plan and pack costs.
+const REFUNDS = `
+<p>This policy covers plans and credit packs bought in the ${ENTITY} app. Prices are in Indian rupees and include applicable taxes.</p>
+
+<h2>1. What you buy</h2>
+<ul>
+<li><strong>Monthly plans</strong> give a number of credits for 30 days. A plan does not renew by itself: nothing is charged again unless you buy it again.</li>
+<li><strong>Credit packs</strong> add credits that do not expire.</li>
+<li>Credits are used by the assistant's features at the rates shown in the app under <strong>What Things Cost</strong>. Credits have no cash value and cannot be transferred.</li>
+</ul>
+
+<h2>2. Cancellation</h2>
+<p>Because plans do not renew by themselves, there is nothing to cancel: a plan simply ends after 30 days. You may stop using the app or delete your account at any time.</p>
+
+<h2>3. Refunds</h2>
+<ul>
+<li>If you were charged but did not receive your credits, or were charged twice, write to us and we refund the charge in full.</li>
+<li>If you ask within 7 days of buying and have used less than 10% of the credits bought, we refund the purchase in full.</li>
+<li>Otherwise purchases are not refundable, except where the law requires it.</li>
+<li>When a purchase is refunded, the credits it added are removed from your wallet. Credits already used are not charged again.</li>
+<li>Approved refunds are returned to the original payment method within 5 to 7 working days. The time your bank takes to show it may vary.</li>
+<li>Purchases made through Google Play are refunded under Google Play's refund policy; you can also request them from Google Play directly.</li>
+</ul>
+
+<h2>4. How to ask</h2>
+<p>Write to <a href="mailto:${CONTACT}?subject=Refund%20request">${CONTACT}</a> from the email address of your account, with the date and amount of the payment. We reply within 2 working days.</p>
+`;
+
+const PRICING_HEAD = `<p>${ENTITY} is free to use: every account receives free credits every day. Plans and packs add more. Prices are in Indian rupees and include applicable taxes. See also the <a href="/legal/refunds">Refund and Cancellation Policy</a>.</p>`;
+
+function rupees(paise) {
+  const r = Number(paise) / 100;
+  return "₹" + (Number.isInteger(r) ? r.toLocaleString("en-IN") : r.toLocaleString("en-IN", { minimumFractionDigits: 2 }));
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function pricingPage(_req, res) {
+  const billing = require("../billing/service");
+  let plans = [], packs = [];
+  try {
+    [plans, packs] = await Promise.all([billing.table("plans"), billing.table("packs")]);
+  } catch (_) {
+    plans = billing.DEFAULTS.plans; packs = billing.DEFAULTS.packs;
+  }
+  const free = plans.find((p) => p.pricePaise === 0);
+  const rows = plans.filter((p) => p.pricePaise > 0).map((p) =>
+    `<tr><td>${esc(p.name)}</td><td>${rupees(p.pricePaise)} for 30 days</td><td>${Number(p.credits).toLocaleString("en-IN")} credits${p.liveVoice ? ", live voice" : ""}</td></tr>`).join("");
+  const packRows = packs.map((p) =>
+    `<tr><td>${Number(p.credits).toLocaleString("en-IN")} credits</td><td>${rupees(p.pricePaise)}</td><td>Do not expire</td></tr>`).join("");
+  const body = `${PRICING_HEAD}
+${free ? `<h2>Free</h2><p>${Number(free.freeDaily).toLocaleString("en-IN")} credits every day, at no cost.</p>` : ""}
+<h2>Monthly plans</h2>
+<table><tr><th>Plan</th><th>Price</th><th>Includes</th></tr>${rows}</table>
+<p>A plan lasts 30 days and does not renew by itself.</p>
+<h2>Credit packs</h2>
+<table><tr><th>Pack</th><th>Price</th><th></th></tr>${packRows}</table>
+<h2>How to pay</h2>
+<p>In the app, open <strong>You</strong>, then <strong>Wallet</strong>. Payments are processed securely by Razorpay (UPI, cards, net banking and wallets) or, in the Google Play version, by Google Play.</p>`;
+  res.setHeader("Content-Security-Policy", CSP);
+  res.send(shell("Pricing", body).replace("</style>", "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}</style>"));
+}
+
+router.get("/refunds", (_req, res) => {
+  res.setHeader("Content-Security-Policy", CSP);
+  res.send(shell("Refund and Cancellation Policy", REFUNDS));
+});
+router.get("/pricing", pricingPage);
+
 router.get("/", (_req, res) => res.redirect("/legal/privacy"));
 
 module.exports = router;
-module.exports.pages = { privacy: privacyPage, terms: termsPage, disclosure: disclosurePage };
+module.exports.pages = { privacy: privacyPage, terms: termsPage, disclosure: disclosurePage, pricing: pricingPage,
+  refunds: (_req, res) => { res.setHeader("Content-Security-Policy", CSP); res.send(shell("Refund and Cancellation Policy", REFUNDS)); } };
 

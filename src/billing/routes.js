@@ -7,6 +7,8 @@
  *                           checked with Google, credited once (play.js)
  *   POST /wallet/invite {code}  a new person enters a friend's invite code
  *   POST /wallet/trial      start the Professional plan's free trial
+ *   GET  /wallet/orders     the user's payments (rupees, status)
+ *   GET  /wallet/orders/:id one payment, asked while its page is open
  */
 const router = require("express").Router();
 const service = require("./service");
@@ -36,6 +38,30 @@ router.post("/buy", async (req, res) => {
     if (e instanceof service.BuyError) return res.status(e.status).json({ error: e.message, code: e.code });
     console.error("wallet: buy failed:", e.message);
     res.status(500).json({ error: "Unable to start the recharge. Please try again." });
+  }
+});
+
+// The user's payments, and one of them while its page is open (2026-12-14).
+router.get("/orders", async (req, res) => {
+  const uid = me(req);
+  if (!uid) return res.status(401).json({ error: "sign in required" });
+  try {
+    res.json({ orders: await service.ordersFor(uid, 30) });
+  } catch (e) {
+    console.error("wallet: orders failed:", e.message);
+    res.status(500).json({ error: "Unable to load your payments. Please try again." });
+  }
+});
+router.get("/orders/:id(\\d+)", async (req, res) => {
+  const uid = me(req);
+  if (!uid) return res.status(401).json({ error: "sign in required" });
+  try {
+    const o = await service.orderStatus(uid, req.params.id);
+    if (!o) return res.status(404).json({ error: "No such payment." });
+    res.json(o);
+  } catch (e) {
+    console.error("wallet: order status failed:", e.message);
+    res.status(500).json({ error: "Unable to check the payment. Please try again." });
   }
 });
 

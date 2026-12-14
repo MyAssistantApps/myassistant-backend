@@ -199,6 +199,94 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     assert.ok(days > 29.9 && days <= 30);
   });
 
+  await test("the payment page returns the buyer to us, and Razorpay emails the receipt", async () => {
+    const u = await mk("receipt");
+    await db.run("UPDATE users SET email = $2 WHERE id = $1", [u, `receipt-${tag}@example.com`]);
+    const calls = [];
+    const o = await service.buy(u, "pack_1000", { fetchImpl: fakeGateway(calls) });
+    assert.match(calls[0].body.callback_url, new RegExp(`/wallet-return\\?order=${o.orderId}$`));
+    assert.strictEqual(calls[0].body.callback_method, "get");
+    assert.strictEqual(calls[0].body.customer.email, `receipt-${tag}@example.com`);
+    assert.strictEqual(calls[0].body.notify.email, true);
+    assert.strictEqual(calls[0].body.notify.sms, false);
+  });
+
+  await test("the app can follow one payment, and lists its payments in rupees", async () => {
+    const u = await mk("follow");
+    const other = await mk("follow2");
+    const calls = [];
+    const o = await service.buy(u, "pack_1000", { fetchImpl: fakeGateway(calls) });
+    let st = await service.orderStatus(u, o.orderId);
+    assert.deepStrictEqual([st.status, st.amountPaise, st.via], ["created", 9900, "Razorpay"]);
+    assert.strictEqual(await service.orderStatus(other, o.orderId), null, "someone else's payment is not shown");
+    await service.onWebhook(paidEvent(calls[0].id, 9900));
+    st = await service.orderStatus(u, o.orderId);
+    assert.strictEqual(st.status, "paid");
+    assert.ok(st.paidAt > 0);
+    const list = await service.ordersFor(u);
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(list[0].name, "1,000 credits");
+    assert.strictEqual((await service.summary(u)).orders[0].id, o.orderId, "the Wallet carries its payments");
+  });
+
+  await test("an expired or cancelled payment page closes its order, and is never credited later", async () => {
+    const u = await mk("expired");
+    const calls = [];
+    const o = await service.buy(u, "pack_1000", { fetchImpl: fakeGateway(calls) });
+    const r = await service.onWebhook({ event: "payment_link.expired", payload: { payment_link: { entity: { id: calls[0].id } } } });
+    assert.strictEqual(r.expired, true);
+    assert.strictEqual((await service.orderStatus(u, o.orderId)).status, "expired");
+    const before = (await service.balance(u)).pack;
+    const late = await service.onWebhook(paidEvent(calls[0].id, 9900));
+    assert.strictEqual(late.credited, false);
+    assert.strictEqual((await service.balance(u)).pack, before);
+    assert.strictEqual((await service.ordersFor(u))[0].status, "expired");
+  });
+
+  const refundEvent = (payId, amount, id, status = "processed", ev = "refund.processed") => ({
+    event: ev, payload: { refund: { entity: { id, payment_id: payId, amount, status } } } });
+
+  await test("a refund takes back the credits it paid for, once; a part refund takes back its share", async () => {
+    const u = await mk("refund");
+    const calls = [];
+    await service.buy(u, "pack_5000", { fetchImpl: fakeGateway(calls) });
+    await service.onWebhook(paidEvent(calls[0].id, 44900));
+    const pay = `pay_${calls[0].id}`;
+    const start = (await service.balance(u)).pack;
+    // Not ours: left to others.
+    assert.strictEqual(await service.onWebhook(refundEvent("pay_unknown", 100, "rfnd_x")), null);
+    // Created but not processed yet: nothing changes.
+    const pending = await service.onWebhook(refundEvent(pay, 22450, `rfnd_${tag}a`, "pending", "refund.created"));
+    assert.strictEqual(pending.pending, true);
+    assert.strictEqual((await service.balance(u)).pack, start);
+    // Half refunded: half the credits.
+    const half = await service.onWebhook(refundEvent(pay, 22450, `rfnd_${tag}a`));
+    assert.strictEqual(half.reversed, 2500);
+    assert.strictEqual((await service.balance(u)).pack, start - 2500);
+    // The same refund again: nothing more.
+    assert.strictEqual((await service.onWebhook(refundEvent(pay, 22450, `rfnd_${tag}a`))).repeat, true);
+    assert.strictEqual((await service.balance(u)).pack, start - 2500);
+    assert.strictEqual((await service.ordersFor(u))[0].status, "part_refunded");
+    // The rest, after most credits were used: never below zero.
+    await store.spend(u, start - 2500 - 100, { what: "used" });
+    const rest = await service.onWebhook(refundEvent(pay, 22450, `rfnd_${tag}b`));
+    assert.ok(rest.reversed <= 100);
+    assert.ok((await service.balance(u)).pack >= 0);
+    assert.strictEqual((await service.ordersFor(u))[0].status, "refunded");
+  });
+
+  await test("a full refund of a plan ends the plan", async () => {
+    const u = await mk("planrefund");
+    const calls = [];
+    await service.buy(u, "plus", { fetchImpl: fakeGateway(calls) });
+    await service.onWebhook(paidEvent(calls[0].id, 19900));
+    assert.strictEqual((await service.balance(u)).plan.id, "plus");
+    const r = await service.onWebhook(refundEvent(`pay_${calls[0].id}`, 19900, `rfnd_${tag}p`));
+    assert.strictEqual(r.full, true);
+    const b = await service.balance(u);
+    assert.deepStrictEqual([b.plan.id, b.monthly], ["free", 0]);
+  });
+
   await test("a gateway failure adds nothing and says so plainly", async () => {
     const u = await mk("down");
     await assert.rejects(service.buy(u, "pack_1000", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }) }),
