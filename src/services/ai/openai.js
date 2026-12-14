@@ -829,9 +829,73 @@ async function webSearch(query, { model, location, timeoutMs = 45_000 } = {}) {
 }
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return String(u); } };
 
+// ---------------------------------------------------------------- the stand-by
+
+/**
+ * GEMINI WHEN OPENAI CANNOT ANSWER (owner, 2026-12-14; services/ai/gemini.js).
+ * On 14 Dec the account ran out of credits and every reply failed. Now a
+ * call OpenAI cannot answer at all is answered by Gemini instead:
+ * out of credits, the key refused or missing, rate-limited, a server error
+ * or no connection. Never on our own spend cap (BudgetError, 402) or a bad
+ * request (400), and never after a streamed reply has begun (it would be
+ * said twice). Once OpenAI is known to be out (credits or key), it is
+ * skipped for STANDBY_HOLD_MS so each turn does not wait on a refusal first.
+ */
+const STANDBY_HOLD_MS = Number(process.env.AI_FALLBACK_HOLD_MS) || 120_000;
+let outUntil = 0;
+const gemini = () => require("./gemini");
+
+function outOfService(e) {
+  if (!e || e.name === "BudgetError" || e.status === 402) return false;
+  const msg = `${e.message || ""} ${e.body || ""}`;
+  return e.status === 0 || e.status === 401 || e.status === 403 ||
+    (e.status === 429 && /insufficient_quota|no credits|billing|exceeded your current quota/i.test(msg));
+}
+function standbyHelps(e) {
+  if (!e || e.name === "BudgetError" || e.status === 402) return false;
+  if (outOfService(e)) return true;
+  if (e.status === 429 || e.status === 500 || e.status === 502 || e.status === 503 || e.status === 529) return true;
+  return e.name === "TypeError" && /fetch failed/i.test(String(e.message));
+}
+
+function withStandby(name, primary, { streams = false } = {}) {
+  return async function (...args) {
+    const sb = gemini();
+    if (!sb.ready()) return primary(...args);
+    if (Date.now() < outUntil) return sb[name](...args);
+    let began = false;
+    if (streams && args[0] && typeof args[0] === "object") {
+      const o = args[0];
+      const key0 = name === "chat" ? "onDelta" : "onChunk";
+      const fwd = typeof o[key0] === "function" ? o[key0] : () => {};
+      args[0] = { ...o, [key0]: (d) => { began = true; return fwd(d); } };
+    }
+    if (name === "speakStream" && args[1] && typeof args[1] === "object") {
+      const fwd = typeof args[1].onChunk === "function" ? args[1].onChunk : () => {};
+      args[1] = { ...args[1], onChunk: (b) => { began = true; return fwd(b); } };
+    }
+    try {
+      return await primary(...args);
+    } catch (e) {
+      if (began || !standbyHelps(e)) throw e;
+      if (outOfService(e)) outUntil = Date.now() + STANDBY_HOLD_MS;
+      console.warn(`ai: openai ${name} failed (${e.status ?? e.name}) — answered by gemini`);
+      return sb[name](...args);
+    }
+  };
+}
+
 module.exports = {
   ready, key, models, VOICES, OpenAIError, isBusy, busy: () => Date.now() < busyUntil,
-  chat, transcribe, speak, speakStream, imageGenerate, imageEdit, realtimeClientSecret, ACCENT, webSearch, plausibleTranscript,
+  chat: withStandby("chat", chat, { streams: true }),
+  transcribe: withStandby("transcribe", transcribe),
+  speak: withStandby("speak", speak),
+  speakStream: withStandby("speakStream", speakStream),
+  standbyHelps, outOfService, _resetStandby: () => { outUntil = 0; },
+  // OpenAI known to be out (credits or key) — live voice is refused at once.
+  isOut: () => Date.now() < outUntil,
+  noteOut: (e) => { if (outOfService(e)) outUntil = Date.now() + STANDBY_HOLD_MS; },
+  imageGenerate, imageEdit, realtimeClientSecret, ACCENT, webSearch, plausibleTranscript,
   // for tests
   fromSimple, fromContents, toTools, wavWrap, imageSize, TURN_MARK, splitSystem, joinSystem, placeTurnContext, cacheKeyFor,
 };

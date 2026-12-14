@@ -283,6 +283,12 @@ router.post("/realtime/secret", async (req, res) => {
     const may = await require("../billing/service").allowed(uid, "live");
     if (!may.ok) return res.status(402).json({ error: may.message, code: may.code });
     const openai = require("../services/ai/openai");
+    // OpenAI out of credits (or its key refused) a moment ago: say so at
+    // once, so the phone moves to the standard voice (Gemini behind it)
+    // without waiting seconds on a refusal and losing what was said.
+    if (openai.isOut()) {
+      return res.status(503).json({ error: "Live voice is unavailable right now. The standard voice is used instead.", code: "live_unavailable" });
+    }
     const b = req.body || {};
     const cfg = require("./config");
     const profile = await require("../users/context").getProfile(uid).catch(() => null);
@@ -299,6 +305,7 @@ router.post("/realtime/secret", async (req, res) => {
     });
     res.json({ value: out.value, expiresAt: out.expiresAt, model: out.model });
   } catch (e) {
+    require("../services/ai/openai").noteOut(e);
     res.status(e.status === 402 ? 402 : 502).json({ error: safeMessage(e, e.status === 402 ? 402 : 502) });
   }
 });
