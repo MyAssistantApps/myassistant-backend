@@ -12,7 +12,7 @@ LOG_LEVEL=info
 AGENT_CALL_DAILY_LIMIT=20
 PORT=3000
 DATA_DIR=/app/data
-PUBLIC_BASE_URL=https://backend.envisionsit.in
+PUBLIC_BASE_URL=https://api.myassistantapp.tech
 ALLOW_APP_KEY=false
 AUTH_DISABLED=false
 # On for demos only. MUST be false before a public release (anyone could
