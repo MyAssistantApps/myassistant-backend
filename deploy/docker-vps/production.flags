@@ -62,7 +62,5 @@ BOLNA_AGENT_ID_MALE=cb752bce-9896-44ff-9442-3f54f7b22955
 # refund.processed (2026-12-14: expiry closes orders, refunds take credits
 # back). After paying, buyers return to /wallet-return on
 # api.myassistantapp.tech (WALLET_RETURN_BASE changes the host).
-# Gemini stands in when OpenAI cannot answer: GEMINI_API_KEY=<secret> is set
-# (2026-12-14), GEMINI_MODEL=gemini-3.5-flash.
 # PAYMENTS_COLLECT is NOT set: professionals' "collect payment" links stay off
 # even when the Razorpay keys are set for the wallet (payments/service.js).

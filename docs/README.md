@@ -27,7 +27,7 @@ came from. Read this page first, then the document for your task.
 7. Gmail read access: start Google's OAuth verification, or remove Gmail reading from the Play build.
 8. Approve hosting spend for Stage 2 of [SCALING_PLAN.md](SCALING_PLAN.md).
 9. Recharges (2026-12-14): create a Razorpay account (KYC); put `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in the server's `.env`; add the webhook in the Razorpay dashboard (address and events in `deploy/docker-vps/production.flags`); then switch the admin panel's Wallet page to observe. Razorpay's review will look at `/legal/pricing`, `/legal/refunds` and `/contact` (all live).
-10. Keep OpenAI topped up with auto-recharge: when it runs out, Gemini answers, but live voice falls back to the standard voice.
+10. Keep OpenAI topped up with auto-recharge: when it runs out, the app's offline helper answers simple requests on the phone and asks for anything more to wait.
 11. DNS: `backend.envisionsit.in` still points at the old server (189.72.146.77), which stopped answering on 2026-12-14. Builds before 269 use that address. Point it at 200.97.184.110 (the new server already answers for it).
 
 **Engineering, in order:**
@@ -39,7 +39,6 @@ came from. Read this page first, then the document for your task.
 6. ~~Paywall at the moment of need; low-credit and trial-ending notifications~~ *(done 2026-12-12: `src/billing/notices.js`, `test:notices`; in the app every 402 offers Add Credits and the notices open Wallet)*.
 7. ~~Win-back notification after 3 and 7 quiet days~~ *(done 2026-12-12, same file; `WINBACK=off` turns it off)*. Play in-app review prompt after a success is still to do (needs the `in_app_review` package).
 8. ~~Sign-in screen in the user's language~~ *(done 2026-12-12: the app's `lib/screens/auth/auth_strings.dart`, six languages)*.
-9. ~~Gemini stands in when OpenAI cannot answer~~ *(done 2026-12-14: `src/services/ai/gemini.js`, `test:ai-standby`)*.
 10. ~~Wallet end to end~~ *(done 2026-12-14: return from the payment page, payment status, payments list, expiry, refunds, receipts; `test:wallet`)*. ~~Forgot password~~ *(done 2026-12-14: a code to the verified phone, `test:password-reset`)*. ~~Notification settings~~ *(done 2026-12-14, `test:notify-prefs`)*. ~~Change your own name in Settings~~ *(done 2026-12-14)*.
 
 ## House rules for these docs
