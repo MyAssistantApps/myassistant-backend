@@ -165,7 +165,7 @@
       "maxToolRounds": 6
     },
     "live": {
-      "on": true,
+      "on": false,
       "model": "gpt-realtime-2.1",
       "voice": "marin",
       "silenceMs": 800,
@@ -190,8 +190,10 @@
       ]
     },
     "listen": {
-      "cloudStt": "record"
+      "cloudStt": "device"
     },
+    "voiceTier": "saver",
+    "speak": "phone",
     "provider": "openai"
   },
   "179": {
@@ -360,7 +362,7 @@
       "maxToolRounds": 6
     },
     "live": {
-      "on": true,
+      "on": false,
       "model": "gpt-realtime-2.1",
       "voice": "marin",
       "silenceMs": 800,
@@ -385,8 +387,10 @@
       ]
     },
     "listen": {
-      "cloudStt": "record"
+      "cloudStt": "device"
     },
+    "voiceTier": "saver",
+    "speak": "phone",
     "provider": "openai"
   }
 }

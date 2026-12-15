@@ -296,6 +296,12 @@ router.post("/realtime/secret", async (req, res) => {
     // the phone then uses the standard voice, as on any live failure.
     const may = await require("../billing/service").allowed(uid, "live");
     if (!may.ok) return res.status(402).json({ error: may.message, code: may.code });
+    // THE SAVER VOICE (owner, 2026-12-15): the realtime voice only where it
+    // is worth paying for (config.js voiceTier); older apps that still ask
+    // fall back to the standard voice, as on any refusal here.
+    if (!(await require("./config").premiumVoiceFor(uid))) {
+      return res.status(402).json({ error: "Live voice is part of the paid plans. Standard voice is used instead.", code: "saver" });
+    }
     const openai = require("../services/ai/openai");
     const b = req.body || {};
     const cfg = require("./config");

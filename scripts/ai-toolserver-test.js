@@ -156,7 +156,7 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       assert.strictEqual(r.status, 200, r.text);
       const c = r.json;
       const openai = require(path.join(BACKEND, "src/services/ai/openai"));
-      assert.deepStrictEqual(Object.keys(c).sort(), ["limits", "listen", "live", "models", "provider", "routing"]);
+      assert.deepStrictEqual(Object.keys(c).sort(), ["limits", "listen", "live", "models", "provider", "routing", "speak", "voiceTier"]);
       assert.strictEqual(c.provider, "openai", "the phone always talks to our server");
       assert.deepStrictEqual(Object.keys(c.models).sort(),
         ["cloud", "cloudFallback", "cloudFast", "tts", "ttsLanguage", "ttsStyle", "ttsVoice"]);
@@ -623,8 +623,40 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       return lines;
     };
 
+    await atest("the saver voice by default: the phone hears and speaks, no realtime voice", async () => {
+      const c = (await api("GET", "/ai/config", { token: A.token })).json;
+      assert.deepStrictEqual([c.voiceTier, c.speak, c.live.on, c.listen.cloudStt], ["saver", "phone", false, "device"]);
+      const rt = await api("POST", "/ai/realtime/secret", { token: A.token, body: {} });
+      assert.deepStrictEqual([rt.status, rt.json.code], [402, "saver"], "the realtime voice is not paid for");
+      process.env.AI_VOICE = "premium";
+      try {
+        const p = (await api("GET", "/ai/config", { token: A.token })).json;
+        assert.deepStrictEqual([p.voiceTier, p.speak, p.live.on, p.listen.cloudStt], ["premium", "cloud", true, "record"]);
+      } finally {
+        delete process.env.AI_VOICE;
+      }
+    });
+
+    await atest("a paid plan with Live voice gets the premium voice; the free plan keeps the saver", async () => {
+      const billing = require(path.join(BACKEND, "src/billing/service"));
+      const store = require(path.join(BACKEND, "src/billing/store"));
+      const cfg = require(path.join(BACKEND, "src/ai/config"));
+      process.env.CREDITS = "observe";
+      try {
+        assert.strictEqual(await cfg.premiumVoiceFor(A.id), false, "free plan");
+        await store.setPlan(A.id, "plus", 1500, { what: "test" });
+        assert.strictEqual(await cfg.premiumVoiceFor(A.id), true, "Plus includes Live voice");
+        await billing.charge(A.id, 5000, "all used");
+        assert.strictEqual(await cfg.premiumVoiceFor(A.id), false, "no credits left");
+      } finally {
+        delete process.env.CREDITS;
+      }
+      assert.strictEqual(await cfg.premiumVoiceFor(A.id), false, "wallet off: saver");
+    });
+
     await atest("config: the realtime block; AI_LIVE=off turns it off", async () => {
       const proxy = require(path.join(BACKEND, "src/ai/proxy"));
+      process.env.AI_VOICE = "premium";
       let c = (await api("GET", "/ai/config", { token: A.token })).json;
       assert.deepStrictEqual(c.live, {
         on: true, model: proxy.servedModels().live, voice: "marin", silenceMs: 800, prefixMs: 100,
@@ -640,6 +672,7 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       } finally {
         delete process.env.AI_LIVE;
         delete process.env.AI_LIVE_SILENCE_MS;
+        delete process.env.AI_VOICE;
       }
     });
 

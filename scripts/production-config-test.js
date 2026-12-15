@@ -188,6 +188,9 @@ function stable(cfg) {
     }
   });
   const pick = ids.find((v) => v !== cfg.live.voice && ["female"].includes(voices.json.voices.find((x) => x.id === v).gender));
+  // The realtime voice is for the premium tier (config.js voiceTier): these
+  // two run as a premium user would.
+  process.env.AI_VOICE = "premium";
   await test(`a pick (${pick}) changes the conversation, spoken replies and greeting`, async () => {
     const saved = await api("PUT", "/profile/assistant", { token: A.token, body: { voice: pick } });
     assert.strictEqual(saved.status, 200, saved.text);
@@ -208,6 +211,7 @@ function stable(cfg) {
     await api("POST", "/ai/realtime/secret", { token: A.token, build: 179, body: { voice: "gleam" } });
     assert.ok(ids.includes(realtime[0].voice), realtime[0].voice);
   });
+  delete process.env.AI_VOICE;
 
   console.log("(3) one assistant on screen");
   await test("no agents reach the phone", async () => {

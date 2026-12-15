@@ -114,6 +114,31 @@ function speechLanguage(preferred) {
   return BCP47[name] || "en-IN";
 }
 
+/**
+ * THE VOICE TIER (owner, 2026-12-15): "saver" by default — the phone hears
+ * with its own recogniser, a cheap text model answers, and the phone's own
+ * voice speaks: no realtime audio, no transcription, no speech synthesis
+ * paid for. The realtime voice (and the server's transcription and speech)
+ * only for those whose plan includes Live voice, or for everyone with
+ * AI_VOICE=premium.
+ */
+function voiceTier() {
+  return /^premium$/i.test(String(process.env.AI_VOICE || "").trim()) ? "premium" : "saver";
+}
+
+async function premiumVoiceFor(userId) {
+  if (voiceTier() === "premium") return true;
+  try {
+    const billing = require("../billing/service");
+    if ((await billing.mode()) === "off") return false;
+    const b = await billing.balance(userId);
+    return Boolean(b.plan && b.plan.liveVoice) && b.total > 0;
+  } catch (e) {
+    console.warn("voice tier: wallet unavailable:", e.message);
+    return false;
+  }
+}
+
 async function forUser(userId) {
   const uid = Number(userId);
   const profile = await require("../users/context").getProfile(uid).catch(() => null);
@@ -142,11 +167,19 @@ async function forUser(userId) {
     live: liveBlock(uid, profile),
     listen: { cloudStt: cloudSttMode() },
   };
+  const premium = await premiumVoiceFor(uid);
+  out.voiceTier = premium ? "premium" : "saver";
+  if (!premium) {
+    out.live.on = false;
+    out.listen.cloudStt = process.env.AI_CLOUD_STT === "record" ? "record" : "device";
+  }
+  // Who speaks the classic voice's replies: the phone, or the server.
+  out.speak = premium ? "cloud" : "phone";
   out.provider = "openai";
   return out;
 }
 
 module.exports = {
-  forUser, speechLanguage, ttsStyle, cloudSttMode, liveBlock, liveOn,
+  forUser, speechLanguage, ttsStyle, cloudSttMode, liveBlock, liveOn, voiceTier, premiumVoiceFor,
   TOOL_VERBS, NO_GROUNDING,
 };
