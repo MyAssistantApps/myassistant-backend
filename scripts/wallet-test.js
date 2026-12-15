@@ -295,6 +295,36 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
   });
 
   // ---------------- enforcement ----------------
+  await test("an empty wallet: the assistant's answer is a 402 the phone recognises (stream and plain)", async () => {
+    const express = require("express");
+    const u = await mk("empty-ai");
+    const app = express();
+    app.use((req, _res, next) => { req.user = { sub: String(u) }; next(); });
+    app.use("/ai", require("../src/ai/routes"));
+    const srv = app.listen(0);
+    const url = `http://127.0.0.1:${srv.address().port}/ai/generate`;
+    const post = (body) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    try {
+      env({ CREDITS: "enforce" });
+      await service.charge(u, 100, "used the day's free credits");
+      const plain = await post({ contents: [] });
+      assert.strictEqual(plain.status, 402);
+      const pj = await plain.json();
+      assert.deepStrictEqual([pj.error.status, pj.error.code], [402, "credits"]);
+      const streamed = await (await post({ stream: true, contents: [] })).text();
+      const first = JSON.parse(streamed.split("\n").find((l) => l.startsWith("data: {")).slice(6));
+      assert.deepStrictEqual([first.error.status, first.error.code], [402, "credits"]);
+      assert.ok(streamed.includes("data: [DONE]"));
+      // Wallet off: never refused.
+      env({ CREDITS: "off" });
+      const allowed = await service.allowed(u, "turn");
+      assert.strictEqual(allowed.ok, true);
+    } finally {
+      srv.close();
+      env({});
+    }
+  });
+
   await test("observe never refuses; enforce refuses live voice without a plan or credits, and an empty wallet", async () => {
     const u = await mk("poor");
     env({ CREDITS: "observe" });

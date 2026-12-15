@@ -166,6 +166,20 @@ router.post("/generate", (req, res, next) => {
   if (!uid) return;
   const body = req.body || {};
   const proxy = require("./proxy");
+  // THE USER'S WALLET (owner, 2026-12-15): with the wallet enforced and no
+  // credits left, the answer is a 402 the phone recognises, and its own
+  // helper takes over (opens apps, sets reminders…, otherwise asks for a
+  // recharge). The check fails open: a wallet error never blocks an answer.
+  const may = await require("../billing/service").allowed(uid, "turn").catch(() => ({ ok: true }));
+  if (!may.ok) {
+    const error = { message: may.message, status: 402, code: may.code || "credits" };
+    if (!body.stream) return res.status(402).json({ error });
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.write(`data: ${JSON.stringify({ error })}\n\n`);
+    res.write("data: [DONE]\n\n");
+    return res.end();
+  }
   if (!body.stream) {
     try {
       let last = null;
