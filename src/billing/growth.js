@@ -155,8 +155,37 @@ async function redeem(userId, code) {
   return { friendCredits: c.friend, referrer, referrerPaid };
 }
 
+/**
+ * TRIAL ABUSE (SEC-M6, cost plan 2026-12-17 rank 14). Email sign-up is not
+ * verified, and each account could start a 14-day Professional trial with
+ * 3,000 credits and Live voice: fourteen farmed accounts could spend the
+ * whole $40 daily budget.
+ *   TRIAL_REQUIRE_PHONE (default on): the trial only for an account with a
+ *     verified phone number. A number belongs to one account (as for the
+ *     welcome credits), so this is also one trial per number.
+ *   TRIAL_LIVE_VOICE (default off): the trial plan has no Live voice; the
+ *     standard (saver) voice is used. "on" restores Live in the trial.
+ */
+const flagOn = (name, dflt) => {
+  const v = String(process.env[name] ?? "").trim().toLowerCase();
+  if (!v) return dflt;
+  return /^(on|1|true|yes)$/.test(v);
+};
+const trialNeedsPhone = () => flagOn("TRIAL_REQUIRE_PHONE", true);
+const trialHasLive = () => flagOn("TRIAL_LIVE_VOICE", false);
+
+/** Is the user's current plan the trial (the newest plan grant is the trial's)? */
+async function onTrial(userId) {
+  await store.migrate();
+  const row = await one(
+    `SELECT ref FROM wallet_ledger WHERE user_id = $1 AND kind = 'grant' ORDER BY id DESC LIMIT 1`,
+    [Number(userId)]);
+  return Boolean(row && row.ref === `trial-${Number(userId)}`);
+}
+
 async function trialState(userId, c, u, wallet) {
   if (!c.trialDays || !u || !TRIAL_PERSONAS.has(String(u.persona || ""))) return { available: false };
+  if (trialNeedsPhone() && !u.phone_verified_at) return { available: false, needsNumber: true };
   if (!wallet || wallet.plan !== "free") return { available: false };
   await store.migrate();
   const used = await one("SELECT 1 FROM wallet_ledger WHERE ref = $1", [`trial-${Number(userId)}`]);
@@ -281,4 +310,5 @@ async function daily(userId, now) {
   return checkin(userId, await config(), await userRow(userId), now);
 }
 
-module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, daily, giftFor, GrowthError, USER_TABLES };
+module.exports = { DEFAULTS, config, migrate, codeFor, welcome, redeem, startTrial, status, funnel, daily, giftFor, GrowthError, USER_TABLES,
+  onTrial, trialNeedsPhone, trialHasLive };

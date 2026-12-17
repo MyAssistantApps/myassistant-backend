@@ -660,7 +660,7 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
       let c = (await api("GET", "/ai/config", { token: A.token })).json;
       assert.deepStrictEqual(c.live, {
         on: true, model: proxy.servedModels().live, voice: "marin", silenceMs: 800, prefixMs: 100,
-        startSensitivity: "low", endSensitivity: "high", idleCloseSec: 900, affectiveDialog: false,
+        startSensitivity: "low", endSensitivity: "high", idleCloseSec: 900, maxSessionSec: 600, affectiveDialog: false,
         vadHangoverMs: 700, fragmentGuard: true, voices: proxy.REALTIME_VOICES,
       });
       process.env.AI_LIVE = "off";

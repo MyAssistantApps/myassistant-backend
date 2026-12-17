@@ -264,7 +264,58 @@ function pinnedFor(text, live) {
   return PINS.filter((p) => p.rx.test(t)).flatMap((p) => p.tools).filter((n) => live.has(n));
 }
 
+/**
+ * THE LEAN SET (cost plan 2026-12-17, rank 2a), behind TOOLS_LEAN=on,
+ * OFF by default. CORE is 34 tools (~9.5k prompt tokens) on every phone
+ * turn, a "hello" included, and the cap is 40. Lean mode offers LEAN_CORE
+ * (12) always and caps the turn at TOOLS_PHONE_MAX (default 15 when lean).
+ * The rest of CORE stays reachable the same way every other tool is: the
+ * word scorer reads its name and description, the session's carried set
+ * keeps it for follow-ups ("yes, do it"), and LEAN_PINS below catch the
+ * requests CORE was holding because they carry no scoring words.
+ *
+ * WHY A FLAG: a tool that is not offered cannot be called (see the top of
+ * this file). Turn it on only after scripts/tool-call-eval.js passes with
+ * it on; nothing here was measured against the model.
+ */
+const LEAN_CORE = [
+  "end_conversation", "present_text", "remember_fact", "recall_memory",
+  "web_search", "get_weather", "create_reminder", "list_reminders",
+  "place_phone_call", "send_whatsapp_message", "open_named_app", "find_places_nearby",
+];
+const LEAN_PINS = [
+  { rx: /\bmissed calls?\b|\bdid\b.*\bcall\b|\bcall (log|history)\b|\bwho called\b/i, tools: ["phone_calls"] },
+  { rx: /\bshopping list\b|\bgrocer(y|ies)\b|\badd\b.*\bto (the|my) list\b|\bbuy list\b/i, tools: ["shopping_list_add", "shopping_list_show"] },
+  { rx: /\buseless\b|\bwhy can'?t you\b|\bnot working\b|\bfeedback\b|\bcomplain|\bbug\b|\bbroken\b/i, tools: ["send_developer_feedback"] },
+  { rx: /\b(uninstall|delete|remove|get rid of)\b.*\b(app|game|instagram|facebook|whatsapp)\b/i, tools: ["uninstall_app"] },
+  { rx: /\bcalendar\b|\bmeeting\b|\bevent\b|\bappointment\b/i, tools: ["list_calendar_events", "create_calendar_event"] },
+  { rx: /\b(where am i|my location|current location)\b/i, tools: ["get_current_location"] },
+  { rx: /\bremind\b|\bschedule\b|\bevery (day|morning|week)\b|\blater\b/i, tools: ["schedule_task"] },
+  { rx: /\bmessage\b|\btell\b.*\bassistant\b|\bconnect\b/i, tools: ["send_agent_message", "connect_to_assistant"] },
+  { rx: /\b(document|documents|pdf|file|files|letter|report)\b/i, tools: ["search_documents", "create_document", "open_public_pdf"] },
+  { rx: /\b(draft|write|rewrite|edit)\b/i, tools: ["draft_text", "edit_draft"] },
+  { rx: /\bwho is\b|\bcontact\b|\bnumber\b/i, tools: ["lookup_person"] },
+  { rx: /\bmy (name|profile|age|birthday|email)\b|\bcall me\b/i, tools: ["update_my_profile"] },
+  { rx: /\b(brief|briefing|summary of my day|what'?s (on )?today)\b/i, tools: ["daily_brief", "play_daily_brief"] },
+  { rx: /\b(what did (i|you)|earlier|we (talked|spoke)|last time)\b/i, tools: ["recall_conversation", "check_recent_actions"] },
+];
+function leanOn() {
+  return /^(on|1|true|yes)$/i.test(String(process.env.TOOLS_LEAN || "").trim());
+}
+/** The phone path's cap: TOOLS_PHONE_MAX, else 15 when lean, else PHONE_MAX (40). */
+function phoneMax() {
+  const n = Math.round(Number(process.env.TOOLS_PHONE_MAX));
+  if (Number.isFinite(n) && n >= 8 && n <= 80) return n;
+  return leanOn() ? 15 : PHONE_MAX;
+}
+function leanPinsFor(text, live) {
+  if (!leanOn()) return [];
+  const t = String(text || "");
+  return LEAN_PINS.filter((p) => p.rx.test(t)).flatMap((p) => p.tools).filter((n) => live.has(n));
+}
+
 function selectForPhone(tools, text, opts = {}) {
+  if (leanOn()) return selectLean(tools, text, opts);
   const live = new Set(Array.isArray(tools) ? tools.map((t) => t.name) : []);
   let picked = selectForTurn(tools, text, opts);
   if (!Array.isArray(picked)) {
@@ -275,9 +326,49 @@ function selectForPhone(tools, text, opts = {}) {
   const pins = pinnedFor(text, live);
   const kept = new Set([...CORE, ...always, ...pins]);
   const out = [...new Set([...always, ...pins, ...picked])];
-  if (out.length <= PHONE_MAX) return out;
+  const cap = phoneMax(); // PHONE_MAX unless TOOLS_PHONE_MAX is set
+  if (out.length <= cap) return out;
   // Past the cap the core set stays and the best-scored rest fill it.
-  return [...out.filter((n) => kept.has(n)), ...out.filter((n) => !kept.has(n))].slice(0, PHONE_MAX);
+  return [...out.filter((n) => kept.has(n)), ...out.filter((n) => !kept.has(n))].slice(0, cap);
 }
 
-module.exports = { selectForTurn, selectForPhone, triggerWords, pinnedFor, CORE, MAX_TOOLS, PHONE_MAX, PHONE_ALWAYS };
+/**
+ * Lean mode (TOOLS_LEAN=on): always PHONE_ALWAYS + LEAN_CORE + the pins
+ * the words name; then, for a readable turn, this turn's scored tools best
+ * first; then the session's carried set. Capped at phoneMax(), never below
+ * the always-kept set. Only what is not LEAN_CORE is carried forward, so
+ * the carried set stays the user's own thread, not CORE padding.
+ */
+function selectLean(tools, text, { history = [], sessionId = "" } = {}) {
+  const live = new Set(Array.isArray(tools) ? tools.map((t) => t.name) : []);
+  const recent = history.slice(-2).map((m) => String(m?.content || "")).join(" ");
+  const q = new Set([...words(text), ...words(recent)]);
+  let signal = 0;
+  let best = 0;
+  const scored = [];
+  for (const t of tools || []) {
+    const { name, desc } = tokensFor(t);
+    let sc = 0;
+    for (const w of q) {
+      if (name.has(w)) sc += 3;
+      else if (desc.has(w)) sc += 1;
+    }
+    if (sc > 0) scored.push([t.name, sc]);
+    if (sc > best) best = sc;
+    signal += sc;
+  }
+  const readable = signal >= MIN_SIGNAL && best >= 3;
+  scored.sort((a, b) => b[1] - a[1]);
+  const always = PHONE_ALWAYS.filter((n) => live.has(n));
+  const pins = [...pinnedFor(text, live), ...leanPinsFor(text, live)];
+  const core = LEAN_CORE.filter((n) => live.has(n));
+  const kept = [...new Set([...always, ...pins, ...core])];
+  const fresh = readable ? scored.map(([n]) => n) : [];
+  const out = [...new Set([...kept, ...fresh, ...carried(sessionId)])].filter((n) => live.has(n))
+    .slice(0, Math.max(phoneMax(), kept.length));
+  remember(sessionId, out.filter((n) => !LEAN_CORE.includes(n)));
+  return out;
+}
+
+module.exports = { selectForTurn, selectForPhone, triggerWords, pinnedFor, CORE, MAX_TOOLS, PHONE_MAX, PHONE_ALWAYS,
+  LEAN_CORE, LEAN_PINS, leanOn, phoneMax };

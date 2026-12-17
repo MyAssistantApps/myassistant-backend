@@ -389,7 +389,8 @@ async function remember(userId, {
   // CORRECTION over accumulation (§10): a new fact about the same subject
   // that restates the same attribute supersedes the old one rather than
   // sitting beside it contradicting it.
-  if (subjectType && subjectId) {
+  // An unconfirmed fact (someone else's words, SEC-H4) never retires one.
+  if (subjectType && subjectId && require("./provenance").isTrustedSource(source)) {
     const key = attributeKey(text);
     if (key) {
       const clash = await query(
@@ -705,7 +706,9 @@ async function search(userId, queryText, { embedding = null, limit = 12 } = {}) 
       score = words.reduce((n, w) => n + (f.includes(w.toLowerCase()) ? 1 : 0), 0) /
         Math.max(1, words.length);
     }
-    return { fact: r.fact, kind: r.kind, score };
+    // SEC-H4: say which facts are someone else's words, not the owner's.
+    const untrusted = !require("./provenance").isTrustedRow(r);
+    return { fact: r.fact, kind: r.kind, score, ...(untrusted ? { unconfirmed: true, source: r.source } : {}) };
   });
   scored.sort((a, b) => b.score - a.score);
 

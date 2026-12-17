@@ -1021,6 +1021,48 @@ function selfCheckCard(id) {
     body);
 }
 
+/* Plan set by hand (owner, 2026-12-17): pick a plan for this person,
+   optionally unlimited (never runs out, no recharge). Works with the
+   wallet switch in any position; a plan with live voice unlocks HD voice. */
+function planCard(id) {
+  const box = h("div", { class: "card" }, h("h3", {}, "Plan"), loading());
+  (async () => {
+    try {
+      const [w, mine] = await Promise.all([api("/wallet"), api("/wallet/users/" + id)]);
+      const m = mine.manual;
+      const fPlan = h("select", { class: "input" },
+        (w.plans || []).map((p) => h("option", { value: p.id, selected: (m ? m.plan : mine.plan) === p.id },
+          p.name + (p.liveVoice ? " (HD and live voice)" : ""))));
+      const fUnl = h("input", { type: "checkbox", checked: Boolean(m && m.unlimited) });
+      const fNote = h("input", { class: "input", placeholder: "Note (e.g. client, team)", value: (m && m.note) || "" });
+      const save = h("button", { class: "btn primary", onclick: async () => {
+        try {
+          await api("/wallet/manual/" + id, { method: "PUT",
+            body: { plan: fPlan.value, unlimited: fUnl.checked, note: fNote.value.trim() } });
+          toast("Plan set to " + fPlan.value + (fUnl.checked ? " (unlimited)." : ".")); box.replaceWith(planCard(id));
+        } catch (e) { toast(e.message, true); }
+      } }, "Set plan");
+      const clear = m ? h("button", { class: "btn", onclick: async () => {
+        if (!confirm("Remove the plan set by hand? They go back to what their wallet says.")) return;
+        try { await api("/wallet/manual/" + id, { method: "DELETE" }); toast("Manual plan removed."); box.replaceWith(planCard(id)); }
+        catch (e) { toast(e.message, true); }
+      } }, "Remove manual plan") : null;
+      box.replaceChildren(
+        h("h3", {}, "Plan ", h("span", { class: "hint" }, "set by hand; works with the wallet switch in any position")),
+        h("div", { style: "margin-bottom:10px;" }, "Now: ", h("strong", {}, mine.plan),
+          m ? h("span", { class: "badge accent", style: "margin-left:6px;" }, m.unlimited ? "set by hand · unlimited" : "set by hand") : null),
+        h("div", { class: "field" }, h("label", {}, "Plan"), fPlan),
+        h("label", { style: "display:flex; gap:8px; align-items:center; margin:8px 0;" }, fUnl,
+          "Unlimited: never runs out, no recharge needed"),
+        h("div", { class: "field" }, h("label", {}, "Note"), fNote),
+        h("div", { style: "display:flex; gap:8px; flex-wrap:wrap;" }, save, clear));
+    } catch (e) {
+      box.replaceChildren(h("h3", {}, "Plan"), h("div", { class: "faint" }, "Could not load the plan: " + e.message));
+    }
+  })();
+  return box;
+}
+
 async function viewUserDetail(id) {
   shell("#/users", loading());
   const d = await api("/users/" + id);
@@ -1144,6 +1186,7 @@ async function viewUserDetail(id) {
           h("h3", {}, "Phone ", h("span", { class: "hint" }, "setting a number here also marks it verified")),
           u.phone_number ? h("div", { style: "margin-bottom:10px;" }, "Current: ", h("strong", {}, u.phone_number)) : null,
           h("div", { class: "inline-form" }, phoneInput, phoneBtn)),
+        h("div", { class: "section-gap" }, planCard(id)),
         h("div", { class: "section-gap" }, spendCard(id)),
         h("div", { class: "section-gap" }, selfCheckCard(id)),
         h("div", { class: "section-gap" }, conversationCard(d.conversations, id)),
@@ -2851,7 +2894,32 @@ async function viewWallet() {
           d.plans.map((p) => h("tr", {}, h("td", {}, p.name || p.id), h("td", { class: "num" }, inr(p.pricePaise)),
             h("td", { class: "num" }, p.credits), h("td", { class: "num" }, p.freeDaily ?? "—"), h("td", {}, p.liveVoice ? "yes" : "no"))),
           d.packs.map((p) => h("tr", {}, h("td", {}, "Pack"), h("td", { class: "num" }, inr(p.pricePaise)),
-            h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—"))))))));
+            h("td", { class: "num" }, p.credits), h("td", {}, "—"), h("td", {}, "—")))))),
+    manualPlansCard()));
+}
+
+/* Everyone whose plan was set by hand (owner, 2026-12-17). Set one from
+   the person's page (Users → a user → Plan). */
+function manualPlansCard() {
+  const box = h("div", { class: "card table-card", style: "margin-top:16px;" }, loading());
+  (async () => {
+    try {
+      const r = await api("/wallet/manual");
+      box.replaceChildren(
+        h("div", { style: "padding:14px 16px 0; font-weight:600;" }, "Plans set by hand ",
+          h("span", { class: "hint" }, "set one from Users → a person → Plan")),
+        r.users.length ? h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "User"), h("th", {}, "Plan"), h("th", {}, "Unlimited"), h("th", {}, "Note"), h("th", {}, "Set"))),
+          h("tbody", {}, r.users.map((u) => h("tr", {},
+            h("td", {}, h("a", { href: "#/user/" + u.userId }, (u.name || u.email || "user") + " #" + u.userId)),
+            h("td", {}, u.plan), h("td", {}, u.unlimited ? "yes" : "no"), h("td", {}, u.note || ""),
+            h("td", {}, u.at ? timeAgo(u.at) : "—")))))
+          : h("div", { class: "chart-empty" }, "No plans set by hand yet."));
+    } catch (e) {
+      box.replaceChildren(h("div", { class: "faint", style: "padding:14px 16px;" }, "Could not load: " + e.message));
+    }
+  })();
+  return box;
 }
 
 /* ------------------------------------------------------------------ */

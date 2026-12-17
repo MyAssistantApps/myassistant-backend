@@ -33,8 +33,19 @@ const DEFAULTS = {
     standard_minute: 65,     // standard voice, per minute of speech
     live_minute: 320,        // live voice, per minute of speech
     web_search: 50,
-    image: 500,
-    call_minute: 250,        // an AI phone call placed for the user
+    // AT OR ABOVE COST (cost plan 2026-12-17, §3.1). A credit costs us
+    // ~Rs 0.0285 (~$0.000317 at Rs 90 = $1).
+    //   image: a gpt-image-2 picture at HIGH quality is ~$0.21 + ~$0.002 for
+    //     the prompt rewrite = ~670 credits. Was 500 (set for gpt-image-1.5).
+    //   image_medium: gpt-image-2 at medium/low, ~$0.055 = ~175 credits.
+    //   call_minute: a Bolna AI call is $0.09-0.10 a minute = ~316 credits.
+    //     Was 250.
+    // Pictures from fal/Cloudflare/Pollinations are not charged (they are
+    // not metered through OpenAI). CREDIT_PRICES (JSON) overrides any of
+    // these from the environment; the admin panel's "prices" wins over both.
+    image: 700,
+    image_medium: 200,
+    call_minute: 330,        // an AI phone call placed for the user
   },
   plans: [
     // 50 a day (owner, 2026-12-02): at 100 a free account could cost about
@@ -55,9 +66,26 @@ const DEFAULTS = {
   ],
 };
 
+/** CREDIT_PRICES={"image":800} — positive whole numbers for known keys only. */
+function envPrices() {
+  try {
+    const j = JSON.parse(process.env.CREDIT_PRICES || "{}");
+    const out = {};
+    if (j && typeof j === "object") {
+      for (const k of Object.keys(DEFAULTS.prices)) {
+        const n = Number(j[k]);
+        if (Number.isInteger(n) && n > 0 && n <= 1_000_000) out[k] = n;
+      }
+    }
+    return out;
+  } catch (_) {
+    return {};
+  }
+}
+
 async function table(name) {
   const v = (await store.settings()).get(name);
-  if (name === "prices") return { ...DEFAULTS.prices, ...(v && typeof v === "object" ? v : {}) };
+  if (name === "prices") return { ...DEFAULTS.prices, ...envPrices(), ...(v && typeof v === "object" ? v : {}) };
   return Array.isArray(v) && v.length ? v : DEFAULTS[name];
 }
 
@@ -104,6 +132,8 @@ async function charge(userId, credits, what) {
   try {
     const m = await mode();
     if (m === "off" || !userId || !(credits > 0)) return null;
+    const manual = await manualFor(userId);
+    if (manual && manual.unlimited) return null; // never runs out, never charged
     await require("./growth").welcome(userId).catch(() => {});
     const w = await store.get(userId);
     const plan = await planOf(w.plan);
@@ -123,13 +153,86 @@ async function chargeAction(userId, action, units = 1) {
   const p = await table("prices");
   const each = p[action];
   if (!each) return null;
-  const label = { web_search: "Web search", image: "Picture", call_minute: "AI phone call" }[action] || action;
+  const label = { web_search: "Web search", image: "Picture", image_medium: "Picture", call_minute: "AI phone call" }[action] || action;
   return charge(userId, Math.ceil(each * units), units === 1 ? label : `${label}, ${units} min`);
+}
+
+/* ---------------- plans the owner sets by hand ---------------- */
+/*
+ * MANUAL PLANS (owner, 2026-12-17): in the admin panel the owner picks a
+ * person and sets their plan by hand: a pilot client, the team. Kept in
+ * billing_settings under "manual_plans" as { "<userId>": { plan, unlimited,
+ * note, at } }, so no migration is needed.
+ *  - A manual plan wins over what the wallet says, with the wallet switch in
+ *    any position: an "unlimited" paid plan never runs out and never needs a
+ *    recharge, and a plan with live voice unlocks HD and live voice
+ *    (ai/config.js premiumVoiceFor) even while the wallet is off.
+ *  - When the person buys a plan themselves, a manual entry that is not
+ *    unlimited is cleared, so the plan they paid for takes over.
+ */
+const UNLIMITED = 1_000_000_000;
+
+async function manualPlans() {
+  const v = (await store.settings()).get("manual_plans");
+  return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+}
+
+async function manualFor(userId) {
+  if (!userId) return null;
+  try {
+    const e = (await manualPlans())[String(Number(userId))];
+    return e && typeof e === "object" && e.plan ? e : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setManual(userId, { plan, unlimited, note } = {}) {
+  const uid = String(Number(userId));
+  const all = { ...(await manualPlans()) };
+  if (!plan) {
+    delete all[uid];
+  } else {
+    const p = await planOf(plan);
+    if (p.id !== plan) throw new BuyError("sku", "No such plan.");
+    all[uid] = { plan: p.id, unlimited: Boolean(unlimited), note: String(note || "").slice(0, 200), at: Date.now() };
+  }
+  await store.setSetting("manual_plans", all);
+  return all[uid] || null;
+}
+
+/** A purchase clears a manual plan that is not unlimited. */
+async function clearManualOnPurchase(userId) {
+  try {
+    const e = await manualFor(userId);
+    if (e && !e.unlimited) await setManual(userId, {});
+  } catch (err) {
+    console.warn("wallet: clearing a manual plan failed:", err.message);
+  }
 }
 
 async function balance(userId) {
   const w = await store.get(userId);
-  const plan = await planOf(w.plan);
+  const manual = await manualFor(userId);
+  if (manual) {
+    const plan = await planOf(manual.plan);
+    if (manual.unlimited) {
+      return { plan, w, free: plan.freeDaily, monthly: UNLIMITED, pack: Number(w.pack_left),
+        total: UNLIMITED, manual };
+    }
+    const free = Math.max(0, plan.freeDaily - Number(w.free_used));
+    return { plan, w, free, monthly: Number(w.monthly_left), pack: Number(w.pack_left),
+      total: free + Number(w.monthly_left) + Number(w.pack_left), manual };
+  }
+  let plan = await planOf(w.plan);
+  // No Live voice in the Professional trial (growth.js, TRIAL_LIVE_VOICE).
+  // Only a paid-plan row can be the trial, so Free costs no extra query.
+  if (plan.liveVoice && w.plan !== "free") {
+    const growth = require("./growth");
+    if (!growth.trialHasLive() && (await growth.onTrial(userId).catch(() => false))) {
+      plan = { ...plan, liveVoice: false };
+    }
+  }
   const free = Math.max(0, plan.freeDaily - Number(w.free_used));
   return { plan, w, free, monthly: Number(w.monthly_left), pack: Number(w.pack_left),
     total: free + Number(w.monthly_left) + Number(w.pack_left) };
@@ -186,7 +289,8 @@ async function summary(userId) {
     canBuy: canSell(),
     // The Play build buys through Google Play Billing (billing/play.js).
     playBilling: require("./play").configured(),
-    plan: { id: b.plan.id, name: b.plan.name, liveVoice: Boolean(b.plan.liveVoice), periodEnd: Number(b.w.period_end) },
+    plan: { id: b.plan.id, name: b.plan.name, liveVoice: Boolean(b.plan.liveVoice), periodEnd: Number(b.w.period_end),
+      unlimited: Boolean(b.manual && b.manual.unlimited), manual: Boolean(b.manual) },
     credits: { free: b.free, freeDaily: b.plan.freeDaily, monthly: b.monthly, pack: b.pack, total: b.total },
     prices,
     plans: plans.map((p) => ({ id: p.id, name: p.name, pricePaise: p.pricePaise, credits: p.credits,
@@ -321,7 +425,10 @@ async function onWebhook(event) {
   const item = await skuOf(claimed.sku);
   if (!item) return { order: Number(order.id), credited: false };
   const ref = `order-${claimed.id}`;
-  if (item.kind === "plan") await store.setPlan(claimed.user_id, item.id, item.credits, { what: item.name, ref });
+  if (item.kind === "plan") {
+    await store.setPlan(claimed.user_id, item.id, item.credits, { what: item.name, ref });
+    await clearManualOnPurchase(claimed.user_id);
+  }
   else await store.addPack(claimed.user_id, item.credits, { what: item.name, ref });
   notify(claimed.user_id, "Credits Added", `${item.name} is active. ${item.credits.toLocaleString("en-IN")} credits were added to your wallet.`);
   return { order: Number(claimed.id), credited: true, userId: Number(claimed.user_id) };
@@ -374,6 +481,7 @@ async function grant(userId, { plan, credits, days, note }) {
 
 module.exports = {
   DEFAULTS, mode, table, minutesOf, turnCost, charge, chargeTurn, chargeAction, allowed, balance,
-  summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf,
+  summary, buy, onWebhook, grant, canSell, notify, BuyError, MODES, skuOf, envPrices,
+  manualPlans, manualFor, setManual, clearManualOnPurchase, UNLIMITED,
   ordersFor, orderStatus, returnUrl,
 };

@@ -139,6 +139,27 @@ function safeMessage(e, status) {
   return !msg || looksInternal(msg) || /api key|sk-|org-|proj_|openai/i.test(msg) ? generic(status) : msg;
 }
 
+/** Does this Gemini-shaped request ask for spoken audio (cloud TTS)? */
+function wantsAudio(body) {
+  const gen = (body && (body.generationConfig || body.generation_config)) || {};
+  const m = gen.responseModalities || gen.response_modalities || [];
+  return Array.isArray(m) && m.some((x) => String(x).toUpperCase() === "AUDIO");
+}
+
+// One wallet look-up per user a minute, not one per spoken sentence.
+const hdCache = new Map(); // uid -> { at, ok }
+async function hdVoiceAllowed(uid) {
+  if (String(process.env.HD_VOICE_GATE || "on").toLowerCase() === "off") return true;
+  const hit = hdCache.get(uid);
+  if (hit && Date.now() - hit.at < 60_000) return hit.ok;
+  // Fails closed to the free phone voice: premiumVoiceFor already answers
+  // false when the wallet cannot be read.
+  const ok = await require("./config").premiumVoiceFor(uid).catch(() => false);
+  hdCache.set(uid, { at: Date.now(), ok });
+  if (hdCache.size > 5000) hdCache.delete(hdCache.keys().next().value);
+  return ok;
+}
+
 // At most GENERATE_INFLIGHT requests per user at once (security audit
 // 2026-12-03): the body may be 25 MB (whole PDFs), and many large bodies in
 // parallel could push the shared 3.8 GB server into swap.
@@ -173,6 +194,22 @@ router.post("/generate", (req, res, next) => {
   const may = await require("../billing/service").allowed(uid, "turn").catch(() => ({ ok: true }));
   if (!may.ok) {
     const error = { message: may.message, status: 402, code: may.code || "credits" };
+    if (!body.stream) return res.status(402).json({ error });
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.write(`data: ${JSON.stringify({ error })}\n\n`);
+    res.write("data: [DONE]\n\n");
+    return res.end();
+  }
+  // HD VOICE IS A PAID-PLAN FEATURE (cost plan 2026-12-17, rank 9a): the
+  // app's "HD voice" toggle is not plan-gated, so any free user could turn
+  // on paid gpt-4o-mini-tts for every sentence. Spoken audio is served only
+  // to those the voice tier allows (config.premiumVoiceFor: a plan with
+  // Live voice, or AI_VOICE=premium). Refused sentences get a 402 and the
+  // phone's own voice says them (lib/ai/speech.dart _pump). HD_VOICE_GATE=off
+  // restores the old behaviour.
+  if (wantsAudio(body) && !(await hdVoiceAllowed(uid))) {
+    const error = { message: "HD voice is part of the paid plans. The phone's voice is used instead.", status: 402, code: "saver" };
     if (!body.stream) return res.status(402).json({ error });
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -317,7 +354,8 @@ router.post("/realtime/secret", async (req, res) => {
       instructions: (VOICE_STYLE + "\n\n" + String(b.instructions || "")).slice(0, 60_000),
       tools: liveTools(b.tools),
     });
-    res.json({ value: out.value, expiresAt: out.expiresAt, model: out.model });
+    // maxSessionSec: the app ends the session after this (config.liveBlock).
+    res.json({ value: out.value, expiresAt: out.expiresAt, model: out.model, maxSessionSec: cfg.liveSessionMaxSec() });
   } catch (e) {
     res.status(e.status === 402 ? 402 : 502).json({ error: safeMessage(e, e.status === 402 ? 402 : 502) });
   }

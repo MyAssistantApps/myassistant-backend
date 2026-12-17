@@ -552,7 +552,7 @@ async function prepare(uid, body) {
       text, owner, skip: !!shortcut || garbled, session: s, history,
     }), late]));
     const only = manager.toolsFor(plan, {
-      base, must, live: new Set(registry.list().map((t) => t.name)), cap: relevance.PHONE_MAX,
+      base, must, live: new Set(registry.list().map((t) => t.name)), cap: relevance.phoneMax(), // TOOLS_PHONE_MAX / TOOLS_LEAN (relevance.js)
     });
     const brief = manager.briefFor(plan, { assistant: assistantName });
     if (brief) notes.push(brief);

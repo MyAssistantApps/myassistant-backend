@@ -48,12 +48,22 @@ const TOKEN_PRICES = {
   "gpt-4o": [2.50, 1.25, 10.00],
   "gpt-image-1-mini": [2.00, 0.20, 8.00],
   "gpt-image-1": [5.00, 1.25, 40.00],
-  "gpt-image-2": [5.00, 1.25, 40.00], // assumed equal to gpt-image-1 until measured
+  // gpt-image-2 (OpenAI pricing page, checked 2026-12-17): text in $5 /
+  // cached $1.25; image in $8 / cached $2; image OUT $30 (was metered at $40).
+  // The output is what a picture is mostly made of, so [2] is the image rate.
+  "gpt-image-2": [5.00, 1.25, 30.00],
   "text-embedding-3-small": [0.02, 0.02, 0],
   "text-embedding-3-large": [0.13, 0.13, 0],
+  // The original gpt-realtime (and its dated snapshots): text out $16.
   "gpt-realtime": [4.00, 0.40, 16.00],
-  // The same model's AUDIO tokens (what a spoken turn is mostly made of).
+  // gpt-realtime-2.1, the Live model (openai.js models.realtime): text out
+  // is $24, not $16 (pricing page 2026-12-17), so Live was under-counted.
+  "gpt-realtime-2.1": [4.00, 0.40, 24.00],
+  "gpt-realtime-mini": [0.60, 0.06, 2.40],
+  // The same models' AUDIO tokens (what a spoken turn is mostly made of).
+  // Looked up by audioPriceOf(), never by prefix from a text model name.
   "gpt-realtime-audio": [32.00, 0.40, 64.00],
+  "gpt-realtime-mini-audio": [10.00, 0.30, 20.00],
 };
 // Flat rates for what is not billed by the token.
 const FLAT = {
@@ -154,7 +164,7 @@ async function migrate(exec) {
 }
 
 /** Writes one row. Never throws, never awaited by a request. */
-function record({ userId, provider = "openai", feature = "other", model = "", tokens = {}, units = 0, cost = 0 } = {}) {
+function record({ userId, provider = "openai", feature = "other", model = "", tokens = {}, units = 0, cost = 0, chargeAs = "" } = {}) {
   try {
     const uid = userId === undefined ? currentUser() : Number(userId) || null;
     const t = { input: 0, cached: 0, output: 0, ...tokens };
@@ -169,7 +179,7 @@ function record({ userId, provider = "openai", feature = "other", model = "", to
     // THE WALLET: the three paid actions that are not a turn. Never awaited.
     if (uid) {
       const billing = require("../billing/service");
-      if (feature === "image") billing.chargeAction(uid, "image", Math.max(1, Number(units) || 1)).catch(() => {});
+      if (feature === "image") billing.chargeAction(uid, chargeAs || "image", Math.max(1, Number(units) || 1)).catch(() => {});
       else if (feature === "search" && Number(units) > 0) billing.chargeAction(uid, "web_search", Number(units)).catch(() => {});
       else if (feature === "phone_call" && Number(units) > 0) {
         billing.chargeAction(uid, "call_minute", Math.max(0.25, Math.round((Number(units) / 60) * 100) / 100)).catch(() => {});
@@ -220,9 +230,16 @@ const count = (v) => {
  * The phone's numbers are not proof, so one turn never counts for more
  * than LIVE_TURN_MAX_USD; the session count caps bound the rest.
  */
+/** The audio-token prices of a realtime model (mini has its own). */
+function audioPriceOf(model) {
+  const m = String(model || "").toLowerCase();
+  return priceOf(/^gpt-realtime-mini/.test(m) ? "gpt-realtime-mini-audio" : "gpt-realtime-audio") ||
+    TOKEN_PRICES["gpt-realtime-audio"];
+}
+
 function liveTurnCost({ model = "gpt-realtime", usage, heardChars = 0, replyChars = 0, replies = 1 } = {}) {
   const text = priceOf(model) || TOKEN_PRICES["gpt-realtime"];
-  const audio = priceOf("gpt-realtime-audio");
+  const audio = audioPriceOf(model);
   let t;
   if (usage && typeof usage === "object" && Object.keys(usage).some((k) => count(usage[k]) > 0)) {
     const cachedText = Math.min(count(usage.cachedTextIn), count(usage.textIn));
@@ -277,6 +294,7 @@ function openai(path, body, data, { userId } = {}) {
     const tokens = tokensOf(usage);
     let cost = tokenCost(model, tokens);
     let units = 0;
+    let chargeAs = "";
     if (feature === "transcribe" && usage && usage.type === "duration") {
       units = Number(usage.seconds || usage.duration || 0) || 0;
       const rate = FLAT.transcribeMinute[model.replace(/-\d{4}.*$/, "")] ?? 0.006;
@@ -291,12 +309,17 @@ function openai(path, body, data, { userId } = {}) {
       cost += calls * FLAT.webSearchCall;
     } else if (feature === "image") {
       units = Array.isArray(data && data.data) ? data.data.length : 1;
+      // A medium or low picture is a quarter of a high one or less: its own
+      // credit price (billing/service.js image_medium). An edit's form body
+      // carries no readable quality, so it is charged as high.
+      const q = String((body && body.quality) || (data && data.quality) || "").toLowerCase();
+      if (q === "medium" || q === "low") chargeAs = "image_medium";
     } else if (feature === "voice_session") {
       units = 1;
       cost = sessionReserve();
     }
     if (!usage && !units && feature !== "voice_session") return;
-    record({ userId, feature, model, tokens, units, cost });
+    record({ userId, feature, model, tokens, units, cost, chargeAs });
   } catch (_) {}
 }
 

@@ -70,10 +70,42 @@ router.post("/grant", wrap(async (req, res) => {
   res.json({ plan: bal.plan.id, free: bal.free, monthly: bal.monthly, pack: bal.pack });
 }));
 
+/* Plans set by hand (owner, 2026-12-17): list, set, remove. */
+router.get("/manual", wrap(async (_req, res) => {
+  const all = await service.manualPlans();
+  const ids = Object.keys(all).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const rows = ids.length
+    ? await require("../db").query("SELECT id, name, email, phone_number FROM users WHERE id = ANY($1::int[])", [ids])
+    : [];
+  const byId = new Map(rows.map((u) => [Number(u.id), u]));
+  res.json({ users: ids.map((id) => ({ userId: id, ...all[String(id)],
+    name: byId.get(id)?.name || null, email: byId.get(id)?.email || null, phone: byId.get(id)?.phone_number || null })) });
+}));
+
+router.put("/manual/:id", wrap(async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!(Number.isInteger(userId) && userId > 0) || !(await require("../db").one("SELECT id FROM users WHERE id = $1", [userId]))) {
+    return res.status(400).json({ error: "no such user" });
+  }
+  const b = req.body || {};
+  const plan = String(b.plan || "").trim();
+  if (!plan) return res.status(400).json({ error: "choose a plan" });
+  const entry = await service.setManual(userId, { plan, unlimited: Boolean(b.unlimited), note: b.note });
+  const bal = await service.balance(userId);
+  res.json({ ok: true, manual: entry, plan: bal.plan.id, liveVoice: Boolean(bal.plan.liveVoice) });
+}));
+
+router.delete("/manual/:id", wrap(async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!(Number.isInteger(userId) && userId > 0)) return res.status(400).json({ error: "no such user" });
+  await service.setManual(userId, {});
+  res.json({ ok: true });
+}));
+
 router.get("/users/:id", wrap(async (req, res) => {
   const uid = Number(req.params.id);
   const bal = await service.balance(uid);
-  res.json({ plan: bal.plan.id, periodEnd: Number(bal.w.period_end), free: bal.free, monthly: bal.monthly,
+  res.json({ plan: bal.plan.id, manual: bal.manual || null, periodEnd: Number(bal.w.period_end), free: bal.free, monthly: bal.monthly,
     pack: bal.pack, activity: await store.ledger(uid, 50) });
 }));
 

@@ -51,7 +51,9 @@ const LEARN_MIN_DAYS = () => {
 };
 const REFLECT_MIN_USER_TURNS = 8;
 const REFLECT_WINDOW_DAYS = 7;
-const CONSOLIDATE_SOURCES = ["conversation", "consolidated", "learned"];
+// Only the owner's own facts merge; unconfirmed ones ('notification',
+// SEC-H4) are never folded into a trusted row.
+const CONSOLIDATE_SOURCES = ["conversation", "consolidated", "learned", "user", "confirmed"];
 
 const on = () => !/^(off|0|false|no)$/i.test(String(process.env.AI_MEMORY_LEARNING || "on").trim());
 

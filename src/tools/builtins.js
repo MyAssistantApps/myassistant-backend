@@ -738,12 +738,19 @@ function registerBuiltins() {
     },
     async execute(args, ctx) {
       if (!ctx.userId) return { ok: false, error: "not signed in" };
+      // SEC-H4: a fact from someone else's words (a notification) read
+      // back here taints the turn, so the prompt-injection gate applies.
+      const unconfirmed = (rows) => {
+        const list = Array.isArray(rows) ? rows : rows && Array.isArray(rows.facts) ? rows.facts : [];
+        return list.some((r) => r && (r.unconfirmed === true ||
+          (r.source != null && !require("../memory/provenance").isTrustedRow(r))));
+      };
       if (args.query) {
         const r = await mem.search(ctx.userId, args.query);
-        return { ok: true, data: r };
+        return { ok: true, data: r, ...(unconfirmed(r) ? { untrusted: true } : {}) };
       }
       const list = await memory.listMemories(ctx.userId);
-      return { ok: true, data: list };
+      return { ok: true, data: list, ...(unconfirmed(list) ? { untrusted: true } : {}) };
     },
   });
 
@@ -7238,8 +7245,8 @@ function registerBuiltins() {
       "it aloud, naming the sender. Call this IMMEDIATELY — never ask the " +
       "user to choose a channel first. DELIVERY LADDER, automatic: if the " +
       "recipient uses this app the message goes through their assistant; " +
-      "if not, the phone sends it as a normal SMS text by itself — either " +
-      "way nothing needs a tap. Use send_whatsapp_message ONLY when the " +
+      "if not, the phone sends it as a normal SMS text once the owner taps " +
+      "Allow on the card showing the number and the words. Use send_whatsapp_message ONLY when the " +
       "user explicitly says WhatsApp. " +
       "READ IT BACK FIRST: the first call returns needs_confirmation and " +
       "sends nothing — read the message back word for word and ask in ONE " +
@@ -7371,10 +7378,45 @@ function registerBuiltins() {
             },
           };
         }
-        // Not on the app → the phone sends a REAL SMS by itself (the app
-        // holds the SEND_SMS permission; the user granted it once). Still
-        // zero taps for the user — and the phone reports the true result
-        // to /outcomes, so "did it go?" has an honest answer.
+        // EVERY SMS NEEDS THE OWNER'S TAP (SEC-H5, 2026-12-17). The
+        // model's confirmed:true is not consent: a planted memory or text
+        // on screen can write it too. The card is built here from the
+        // RESOLVED number and the exact words, and only a real yes
+        // (ctx.approved, from the confirm replay) gets past it — in every
+        // turn, tainted or not. Nobody is there to tap in a scheduled run,
+        // so it never texts unattended. Short codes and premium-rate
+        // numbers are refused outright.
+        {
+          const digits = String(contactPhone || "").replace(/\D/g, "");
+          const national = digits.replace(/^(91|0)(?=\d{10}$)/, "");
+          if (digits.length < 10 || /^(1900|0900|900|1909|140\d{7}$)/.test(national)) {
+            return {
+              ok: false,
+              error: "sms_number_refused",
+              data: { hint: `That number (${contactPhone}) looks like a short code or premium-rate number, so no text was sent. Tell them plainly.` },
+            };
+          }
+          if (ctx.background) {
+            return {
+              ok: false,
+              error: "sms_needs_owner",
+              data: { hint: `${args.contact_name} isn't on the app, and a text message is only sent with the owner there to approve it. Nothing was sent; tell them so they can send it.` },
+            };
+          }
+          if (ctx.approved !== true) {
+            return {
+              ok: false,
+              needsConfirmation: true,
+              tool: "send_agent_message",
+              args: { ...args, confirmed: true },
+              summary: `Send a text message (SMS) to ${args.contact_name} at ${contactPhone}: "${String(args.message || "").slice(0, 500)}"`,
+            };
+          }
+        }
+        // Not on the app → the phone sends a REAL SMS (the app holds the
+        // SEND_SMS permission), once the owner approved the card above;
+        // the phone reports the true result to /outcomes, so "did it go?"
+        // has an honest answer.
         return {
           ok: true,
           data: { channel: "sms", to: contactPhone, name: args.contact_name },

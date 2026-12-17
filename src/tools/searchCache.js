@@ -31,6 +31,34 @@ const { one, run } = require("../db");
 const LIVE_TTL_MS = 20 * 60_000;
 const STABLE_TTL_MS = 24 * 60 * 60_000;
 
+/*
+ * LONGER WHERE IT IS SAFE (cost plan 2026-12-17, rank 3b). Each knob is an
+ * env variable; the defaults lengthen only what cannot go stale quickly:
+ *
+ *   SLOW LIVE   gold/silver rates, petrol/diesel/CNG/LPG prices change once
+ *               a day or a few times a day: SEARCH_CACHE_SLOW_LIVE_MIN
+ *               (default 180) instead of 20 minutes.
+ *   EVERGREEN   a "stable" question (no live word) that also carries no
+ *               word of recent events (result, winner, election, died,
+ *               match, launch, release, new, update, vs, ...):
+ *               SEARCH_CACHE_EVERGREEN_HOURS (default 72) instead of 24.
+ *               Live questions are recognised by a word list in
+ *               webSearch.js, so a recent-events question that misses it
+ *               ("who won the match") keeps the old 24 hours.
+ *   SEARCH_CACHE_LIVE_MIN and SEARCH_CACHE_STABLE_HOURS set the two
+ *   original lifetimes (defaults 20 and 24, unchanged).
+ */
+const SLOW_LIVE = /\b(gold|silver|petrol|diesel|cng|lpg|kerosene|fuel)\b/i;
+const FAST_LIVE = /\b(score|scores|live|traffic|weather|forecast|news|now|stock|share|sensex|nifty|flight|flights|fare|fares|exchange|dollar|usd)\b/i;
+const RECENT = /\b(result|results|won|win|winner|wins|election|elections|elected|died|dies|death|dead|match|vs|versus|launch|launched|release|released|new|update|updated|announced|arrested|resigned|appointed|ceo|president|prime minister|pm|cm|minister|ipl|world cup|today|yesterday|this week|this year|20[2-9]\d)\b/i;
+
+function envNum(name, dflt, max) {
+  const raw = process.env[name];
+  const n = Number(raw);
+  if (raw === undefined || String(raw).trim() === "" || !Number.isFinite(n) || n <= 0) return dflt;
+  return Math.min(n, max);
+}
+
 let migrated = null;
 function migrate() {
   if (!migrated) {
@@ -58,8 +86,14 @@ function migrate() {
   return migrated;
 }
 
-function ttlFor(isLive) {
-  return isLive ? LIVE_TTL_MS : STABLE_TTL_MS;
+function ttlFor(isLive, query = "") {
+  const q = String(query || "");
+  if (isLive) {
+    if (q && SLOW_LIVE.test(q) && !FAST_LIVE.test(q)) return envNum("SEARCH_CACHE_SLOW_LIVE_MIN", 180, 24 * 60) * 60_000;
+    return envNum("SEARCH_CACHE_LIVE_MIN", LIVE_TTL_MS / 60_000, 24 * 60) * 60_000;
+  }
+  if (q && !RECENT.test(q)) return envNum("SEARCH_CACHE_EVERGREEN_HOURS", 72, 24 * 30) * 3_600_000;
+  return envNum("SEARCH_CACHE_STABLE_HOURS", STABLE_TTL_MS / 3_600_000, 24 * 30) * 3_600_000;
 }
 
 /**
@@ -104,7 +138,7 @@ async function put(shape, query, out, isLive) {
        ON CONFLICT (shape) DO UPDATE SET
          query=$2, provider=$3, payload=$4, live=$5, created_at=$6, expires_at=$7`,
       [String(shape), String(query || "").slice(0, 300), String(out.provider || ""),
-       payload, isLive ? 1 : 0, now, now + ttlFor(isLive)]
+       payload, isLive ? 1 : 0, now, now + ttlFor(isLive, query)]
     );
   } catch (_) {
     /* a cache that cannot write must not break the search */

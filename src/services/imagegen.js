@@ -131,12 +131,28 @@ function openaiAvailable() {
   return openai.ready() && !openai.busy();
 }
 
-async function tryOpenAI(prompt, { shape, timeoutMs = 90_000 } = {}) {
+/**
+ * The gpt-image quality for this purpose, or undefined for openai.js's own
+ * default (OPENAI_IMAGE_QUALITY, "high"). OPENAI_IMAGE_QUALITY_TEXT and
+ * OPENAI_IMAGE_QUALITY_PHOTO set it per purpose; with IMAGE_CHEAP_FIRST=on
+ * a poster with words defaults to "medium" (about $0.053, not $0.21).
+ */
+function openaiQualityFor(purpose) {
+  const ok = (q) => (["low", "medium", "high", "auto"].includes(q) ? q : "");
+  const kind = purpose === "text" ? "TEXT" : "PHOTO";
+  const own = ok(String(process.env[`OPENAI_IMAGE_QUALITY_${kind}`] || "").trim().toLowerCase());
+  if (own) return own;
+  if (cheapFirst() && !process.env.OPENAI_IMAGE_QUALITY) return "medium";
+  return undefined;
+}
+
+async function tryOpenAI(prompt, { shape, purpose = "photo", timeoutMs = 90_000 } = {}) {
   const openai = require("./ai/openai");
   if (!openai.ready()) return null;
   const s = shape || SHAPES.square;
   try {
-    const img = await openai.imageGenerate(prompt, { width: s.width, height: s.height, timeoutMs });
+    const quality = openaiQualityFor(purpose);
+    const img = await openai.imageGenerate(prompt, { width: s.width, height: s.height, timeoutMs, ...(quality ? { quality } : {}) });
     return { ...img, provider: `openai:${openai.models.image()}` };
   } catch (e) {
     console.warn("imagegen openai:", e.message);
@@ -400,14 +416,39 @@ const QUALITY_ORDER = {
 QUALITY_ORDER.background = QUALITY_ORDER.photo;
 
 /**
+ * CHEAP FIRST (cost plan 2026-12-17, rank 4; IMAGE_CHEAP_FIRST=on): fal
+ * Z-Image Turbo (about $0.005) and the free Cloudflare tier before
+ * gpt-image-2 (about $0.21 at high) for photos and scenes. A picture with
+ * words keeps gpt-image-2 first, which renders lettering best, at medium
+ * quality (openaiQualityFor). Off by default: today's order is unchanged.
+ */
+const CHEAP_ORDER = {
+  photo: ["fal-zimage", "cf-klein", "fal-qwen", "openai", "cf-schnell"],
+  text: ["openai", "fal-qwen", "cf-klein", "fal-zimage", "cf-schnell"],
+};
+CHEAP_ORDER.background = CHEAP_ORDER.photo;
+function cheapFirst() {
+  return /^(on|1|true|yes)$/i.test(String(process.env.IMAGE_CHEAP_FIRST || "").trim());
+}
+
+const orderFromEnv = (name) => String(process.env[name] || "")
+  .split(",").map((s) => s.trim()).filter((s) => PROVIDERS[s]);
+
+/**
  * The keyed providers to try, in order, that are available right now.
- * IMAGE_PROVIDER_ORDER (comma list of the names above) overrides the
- * quality order, e.g. "cf-klein,fal-zimage" to put the free tier first.
+ * First that is set wins:
+ *   IMAGE_PROVIDER_ORDER_TEXT / IMAGE_PROVIDER_ORDER_PHOTO  per purpose
+ *     (background uses PHOTO), comma lists of the names above;
+ *   IMAGE_PROVIDER_ORDER  one list for every purpose, e.g.
+ *     "cf-klein,fal-zimage" to put the free tier first;
+ *   IMAGE_CHEAP_FIRST=on  CHEAP_ORDER;
+ *   otherwise QUALITY_ORDER (the default, unchanged).
  */
 function providerOrder(purpose = "photo") {
-  const custom = String(process.env.IMAGE_PROVIDER_ORDER || "")
-    .split(",").map((s) => s.trim()).filter((s) => PROVIDERS[s]);
-  const order = custom.length ? custom : QUALITY_ORDER[purpose] || QUALITY_ORDER.photo;
+  const own = orderFromEnv(purpose === "text" ? "IMAGE_PROVIDER_ORDER_TEXT" : "IMAGE_PROVIDER_ORDER_PHOTO");
+  const custom = own.length ? own : orderFromEnv("IMAGE_PROVIDER_ORDER");
+  const preset = cheapFirst() ? CHEAP_ORDER : QUALITY_ORDER;
+  const order = custom.length ? custom : preset[purpose] || preset.photo;
   return order.filter((n) => PROVIDERS[n].available());
 }
 
@@ -563,7 +604,7 @@ async function generateImage(prompt, opts = {}) {
   for (const name of providerOrder(purpose)) {
     const timeoutMs = time.keyed();
     if (timeoutMs < 5000) break;
-    out = await PROVIDERS[name].run(p, { ...common, timeoutMs });
+    out = await PROVIDERS[name].run(p, { ...common, purpose, timeoutMs });
     if (out) break;
   }
   if (!out) {
@@ -600,7 +641,7 @@ function _reset() {
 
 module.exports = {
   generateImage, jpegSize, shapeOf, shapeName, configuredProviders,
-  withSubjectHints, subjectHints, providerOrder, wantsText, SHAPES,
+  withSubjectHints, subjectHints, providerOrder, wantsText, SHAPES, openaiQualityFor, CHEAP_ORDER,
   cfDecode, fitEdge,
   _test: { tryOpenAI, tryFal, tryCloudflare, tryPollinations, _reset },
 };

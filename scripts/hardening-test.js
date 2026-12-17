@@ -176,7 +176,7 @@ function spendDb({ global = 0, user = 0, sessions = 0, globalSessions = 0, fail 
     const c = spend.liveTurnCost({ model: "gpt-realtime-2.1",
       usage: { textIn: 6200, cachedTextIn: 6000, audioIn: 60, textOut: 50, audioOut: 240 } });
     assert.strictEqual(c.measured, true);
-    const want = (200 * 4 + 6000 * 0.4 + 50 * 16 + 60 * 32 + 240 * 64) / 1e6;
+    const want = (200 * 4 + 6000 * 0.4 + 50 * 24 + 60 * 32 + 240 * 64) / 1e6;
     assert.ok(Math.abs(c.usd - want) < 1e-9, `${c.usd} is not ${want}`);
     assert.deepStrictEqual(c.tokens, { input: 6260, cached: 6000, output: 290 });
   });

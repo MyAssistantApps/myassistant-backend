@@ -135,7 +135,7 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     await service.chargeAction(u, "call_minute", 1.5);
     const rows = await store.ledger(u, 10);
     const spent = rows.filter((r) => r.kind === "spend").map((r) => [-Number(r.credits), r.what]);
-    assert.deepStrictEqual(spent.reverse(), [[320, "Live voice, 1 min"], [500, "Picture"], [100, "Web search, 2 min"], [375, "AI phone call, 1.5 min"]]);
+    assert.deepStrictEqual(spent.reverse(), [[320, "Live voice, 1 min"], [700, "Picture"], [100, "Web search, 2 min"], [495, "AI phone call, 1.5 min"]]);
   });
 
   // ---------------- a recharge ----------------
@@ -453,7 +453,7 @@ function env(set) { for (const k of ENV) delete process.env[k]; Object.assign(pr
     assert.deepStrictEqual([before.trial.available, before.trial.days], [true, 14]);
     await growth.startTrial(doc);
     const s = await service.summary(doc);
-    assert.deepStrictEqual([s.plan.id, s.plan.liveVoice, s.credits.monthly, s.trial.available], ["professional", true, 3000, false]);
+    assert.deepStrictEqual([s.plan.id, s.plan.liveVoice, s.credits.monthly, s.trial.available], ["professional", false, 3000, false], "no Live voice in the trial (TRIAL_LIVE_VOICE off)");
     assert.ok(Math.abs(s.plan.periodEnd - (Date.now() + 14 * 86_400_000)) < 60_000);
     await db.run("UPDATE wallets SET period_end = $2 WHERE user_id = $1", [doc, Date.now() - 1000]);
     assert.strictEqual((await service.summary(doc)).plan.id, "free", "the trial ends by itself");

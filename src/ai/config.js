@@ -90,6 +90,12 @@ function liveBlock(userId, profile = null) {
     startSensitivity: "low",
     endSensitivity: "high",
     idleCloseSec: 900, // keep the prewarmed session ready across app use
+    // THE SESSION CAP (cost plan 2026-12-17, rank 1d): a Live session ends
+    // after this many seconds of conversation and the app continues on the
+    // standard voice. AI_LIVE_SESSION_MAX_SEC (default 600; 0 = no cap).
+    // The phone talks to OpenAI directly, so the APP must honour it; builds
+    // that do not read this key are unaffected.
+    maxSessionSec: liveSessionMaxSec(),
     affectiveDialog: false,
     // The phone's own end-of-speech hangover and the half-sentence guard
     // (2026-10-01, the client's cut-off think-pauses), served so either
@@ -99,6 +105,14 @@ function liveBlock(userId, profile = null) {
     fragmentGuard: process.env.AI_LIVE_FRAGMENT_GUARD !== "off",
     voices: proxy.REALTIME_VOICES.slice(),
   };
+}
+
+/** AI_LIVE_SESSION_MAX_SEC: seconds a Live session may run; 0 = no cap. */
+function liveSessionMaxSec() {
+  const raw = process.env.AI_LIVE_SESSION_MAX_SEC;
+  const n = Math.round(Number(raw));
+  if (raw === undefined || String(raw).trim() === "" || !Number.isFinite(n) || n < 0) return 600;
+  return n === 0 ? 0 : Math.max(60, Math.min(3600, n));
 }
 
 /** BCP-47 for a stored preferred language ("Kannada", "ಕನ್ನಡ", "kn"…). */
@@ -130,6 +144,10 @@ async function premiumVoiceFor(userId) {
   if (voiceTier() === "premium") return true;
   try {
     const billing = require("../billing/service");
+    // A plan the owner set by hand (admin panel) counts with the wallet
+    // switch in any position (owner, 2026-12-17).
+    const manual = await billing.manualFor(userId);
+    if (manual) return Boolean((await billing.balance(userId)).plan.liveVoice);
     if ((await billing.mode()) === "off") return false;
     const b = await billing.balance(userId);
     return Boolean(b.plan && b.plan.liveVoice) && b.total > 0;
@@ -180,6 +198,6 @@ async function forUser(userId) {
 }
 
 module.exports = {
-  forUser, speechLanguage, ttsStyle, cloudSttMode, liveBlock, liveOn, voiceTier, premiumVoiceFor,
+  forUser, speechLanguage, ttsStyle, cloudSttMode, liveBlock, liveOn, voiceTier, premiumVoiceFor, liveSessionMaxSec,
   TOOL_VERBS, NO_GROUNDING,
 };

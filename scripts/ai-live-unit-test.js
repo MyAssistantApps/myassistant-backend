@@ -38,7 +38,7 @@ function run(test) {
       const b = config.liveBlock(1, null);
       assert.deepStrictEqual(b, {
         on: true, model: proxy.servedModels().live, voice: proxy.DEFAULT_VOICE, silenceMs: 800, prefixMs: 100,
-        startSensitivity: "low", endSensitivity: "high", idleCloseSec: 900, affectiveDialog: false,
+        startSensitivity: "low", endSensitivity: "high", idleCloseSec: 900, maxSessionSec: 600, affectiveDialog: false,
         vadHangoverMs: 700, fragmentGuard: true, voices: proxy.REALTIME_VOICES,
       });
       assert.strictEqual(config.liveBlock(1, { assistant: { voice: "ash" } }).voice, "ash", "their pick");

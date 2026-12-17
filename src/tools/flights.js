@@ -86,7 +86,7 @@ async function search({ from, to, date, adults = 1 }) {
   }
 
   try {
-    const flights = await BACKENDS[p]({ from: o, to: d, date: day, adults });
+    const flights = await cachedSearch(p, { from: o, to: d, date: day, adults });
     if (!flights.length) {
       return { ok: false, error: `no flights found for ${o}→${d} on ${day}` };
     }
@@ -105,6 +105,40 @@ async function search({ from, to, date, adults = 1 }) {
   } catch (e) {
     return { ok: false, error: `flight search failed: ${String(e.message).slice(0, 160)}` };
   }
+}
+
+/* ---------------- a short cache (cost plan 2026-12-17, rank 3d) ---------------- */
+
+/**
+ * The same route, date and party within FLIGHTS_CACHE_TTL_MIN (default 60;
+ * 0 turns it off) is answered from memory: a conversation asks again
+ * ("and the cheapest?"), and the fare-watch sweep re-prices routes users
+ * share. SerpApi's free plan is 250 searches a month. Only real answers
+ * are kept (an empty list included: "no flights" is an answer); a failure
+ * is never cached. Per process, bounded, gone on restart.
+ */
+const flightCache = new Map(); // key -> { at, flights }
+const FLIGHT_CACHE_MAX = 500;
+function flightCacheMs() {
+  const raw = process.env.FLIGHTS_CACHE_TTL_MIN;
+  const n = Number(raw);
+  if (raw !== undefined && String(raw).trim() !== "" && Number.isFinite(n) && n >= 0) return Math.min(n, 24 * 60) * 60_000;
+  return 60 * 60_000;
+}
+async function cachedSearch(p, args) {
+  const ttl = flightCacheMs();
+  const key = [p, args.from, args.to, args.date, Number(args.adults) || 1].join("|");
+  if (ttl > 0) {
+    const hit = flightCache.get(key);
+    if (hit && Date.now() - hit.at < ttl) return hit.flights;
+  }
+  const flights = await BACKENDS[p](args);
+  if (ttl > 0 && Array.isArray(flights)) {
+    flightCache.delete(key);
+    flightCache.set(key, { at: Date.now(), flights });
+    while (flightCache.size > FLIGHT_CACHE_MAX) flightCache.delete(flightCache.keys().next().value);
+  }
+  return flights;
 }
 
 /* ---------------- Google Flights via SerpApi (2026-11-04) ---------------- */
@@ -154,4 +188,4 @@ const BACKENDS = {
   },
 };
 
-module.exports = { search, provider, resolveAirport, CITY_IATA };
+module.exports = { search, provider, resolveAirport, CITY_IATA, _flightCache: flightCache, BACKENDS };

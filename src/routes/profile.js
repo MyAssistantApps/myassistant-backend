@@ -10,6 +10,7 @@
  * PUT    /profile/assistant       assistant name / gender / voice / style
  * GET|POST|DELETE /profile/instructions   standing rules
  * GET|DELETE      /profile/memories       remembered facts
+ * POST            /profile/memories/:id/confirm  an unconfirmed fact becomes the owner's
  */
 const router = require("express").Router();
 const db = require("../db");
@@ -167,6 +168,8 @@ router.get("/memories", async (req, res) => {
         fact: r.fact,
         kind: r.kind || "semantic",
         source: r.source || null,
+        // SEC-H4: someone else's words (a notification), until confirmed.
+        unconfirmed: !require("../memory/provenance").isTrustedRow(r),
         createdAt: r.created_at,
         // Faded: still recallable when asked, no longer in every prompt.
         faded: memory.strengthOf(r) < memory.FADED,
@@ -175,6 +178,22 @@ router.get("/memories", async (req, res) => {
   } catch (e) {
     console.error("profile memories:", e.message);
     res.status(500).json({ error: "could not load memories" });
+  }
+});
+
+// The owner confirms an unconfirmed fact (SEC-H4): it becomes theirs and
+// may then drive payments and messages.
+router.post("/memories/:id/confirm", async (req, res) => {
+  const uid = uidOf(req);
+  if (!uid) return res.status(401).json({ error: "sign in required" });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "bad id" });
+  try {
+    const n = await memory.confirmMemory(uid, id);
+    res.json({ ok: true, confirmed: n });
+  } catch (e) {
+    console.error("profile memory confirm:", e.message);
+    res.status(500).json({ error: "could not confirm" });
   }
 });
 

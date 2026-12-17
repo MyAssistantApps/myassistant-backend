@@ -652,8 +652,13 @@ function realtimeMaxOutputTokens() {
   // 4096 (client, 2026-11-05: "it gave half the information and stopped"):
   // these tokens include the AUDIO, so 512 cut any answer longer than about
   // a minute of speech in the middle of a sentence.
-  const n = Math.round(Number(env("OPENAI_RT_MAX_OUTPUT_TOKENS", "4096")));
-  return Number.isFinite(n) ? Math.max(128, Math.min(4096, n)) : 4096;
+  // 1500 (cost plan 2026-12-17, rank 1b): one 4096-token audio reply costs
+  // about $0.26 on gpt-realtime-2.1. 1,500 tokens is still over a minute of
+  // speech (about 20 audio tokens a second plus the text), so a normal
+  // answer is never cut; a very long one stops and can be continued with
+  // "say more". OPENAI_RT_MAX_OUTPUT_TOKENS=4096 restores the old ceiling.
+  const n = Math.round(Number(env("OPENAI_RT_MAX_OUTPUT_TOKENS", "1500")));
+  return Number.isFinite(n) ? Math.max(128, Math.min(4096, n)) : 1500;
 }
 
 /**

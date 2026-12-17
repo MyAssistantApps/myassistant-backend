@@ -521,6 +521,9 @@ const TAINT_SENSITIVE = new Set([
   // a web page or an email read a minute ago must not place an order,
   // book a cab or dispatch a parcel without a card.
   "order_food", "order_groceries", "order_medicines", "book_ride", "send_parcel",
+  // Nor drive another app's screen (SEC-H3, 2026-12-17): an email read a
+  // minute ago must not start a task in a chat or shopping app unasked.
+  "do_in_app",
 ]);
 
 const isUntrustedSource = (tool) =>
@@ -901,6 +904,15 @@ async function execute(name, rawArgs, ctx = {}) {
         "this action cannot run unattended in a scheduled task — tell the " +
         "user to do it live in a conversation",
     };
+  }
+
+  // UNCONFIRMED MEMORY (SEC-H4, 2026-12-17). A fact saved from someone
+  // else's words (a notification) is unconfirmed; when a sending or paying
+  // call carries an identifier only such a fact supplied ("Ravi's new UPI
+  // is x@ybl"), the turn is untrusted and the gate below applies to it.
+  if (isTaintSensitive(tool) && ctx.userId && !turnIsUntrusted(ctx)) {
+    const v = await require("../memory/provenance").callUsesUnconfirmedMemory(ctx.userId, args);
+    if (v.tainted) markTurnUntrusted(ctx);
   }
 
   const untrusted = turnIsUntrusted(ctx) && isTaintSensitive(tool);

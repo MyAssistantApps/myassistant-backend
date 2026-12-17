@@ -263,6 +263,8 @@ async function mount(router, userId = 1) {
   };
 
   await atest("every name in the injection sets is a real tool", () => {
+    // do_in_app is registered at boot by agents/runtime.js, not by builtins.
+    require("../src/ai/screenTask").registerScreenTaskTools(registry);
     for (const n of [...registry.TAINT_SENSITIVE, ...registry.UNTRUSTED_SOURCES]) {
       assert.ok(registry.get(n), `${n} is not a registered tool — the gate would never fire`);
     }
