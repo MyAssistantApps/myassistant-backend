@@ -786,10 +786,10 @@ const GRANTED = ["microphone", "contacts", "location", "camera", "phone", "notif
           usage: { textIn: 6100, cachedTextIn: 6000, audioIn: 40, textOut: 20, audioOut: 100 } });
         assert.strictEqual(r.json.ok, true, r.text);
       });
-      // (100×4 + 6000×0.4 + 20×16 + 40×32 + 100×64) / 1e6 = 0.0108
-      assert.match(logged[0], / cost=0\.0108/, logged[0]);
+      // (100×4 + 6000×0.4 + 20×24 + 40×32 + 100×64) / 1e6 = 0.01096
+      assert.match(logged[0], / cost=0\.0110/, logged[0]);
       assert.ok(await waitFor(async () => (await db.one(
-        `SELECT count(*)::int AS n FROM ai_spend WHERE user_id=$1 AND feature='voice_turn' AND abs(cost_usd - 0.0108) < 1e-6`,
+        `SELECT count(*)::int AS n FROM ai_spend WHERE user_id=$1 AND feature='voice_turn' AND abs(cost_usd - 0.01096) < 1e-6`,
         [A.id])).n === 1), "metered at the measured cost");
     });
 
