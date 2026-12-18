@@ -12,8 +12,8 @@
 # What it does, in order:
 #   1. checks the tools (git, node 22+, docker, flutter, java 17, adb, bw)
 #   2. clones the other repo if it is missing, then in BOTH repos:
-#      backs up and DISCARDS local changes, checks out `hardening` and
-#      resets it to origin/hardening. Git-ignored files (.env,
+#      backs up and DISCARDS local changes, checks out `production` and
+#      resets it to origin/production. Git-ignored files (.env,
 #      node_modules, google-services.json …) are never touched.
 #   3. pulls the secrets from the team Bitwarden vault (both repos are
 #      PUBLIC — secrets never go in git) and writes .env,
@@ -24,7 +24,7 @@
 #   5. builds the app and runs it on the connected phone (flutter run stays
 #      attached: r = hot reload, R = hot restart, q = quit)
 #
-# Env overrides: BRANCH (default hardening), ADB_DEVICE, BW_COLLECTION.
+# Env overrides: BRANCH (default production), ADB_DEVICE, BW_COLLECTION.
 set -euo pipefail
 
 # Re-run from a temp copy: step 2 rewrites this very file, and bash reads
@@ -37,7 +37,7 @@ if [ -z "${MYA_SETUP_COPY:-}" ]; then
 fi
 trap 'rm -f "$MYA_SETUP_COPY"' EXIT
 
-BRANCH="${BRANCH:-hardening}"
+BRANCH="${BRANCH:-production}"
 GH_ORG="https://github.com/MyAssistantApps"
 BACKEND_REPO="myassistant-backend"
 FLUTTER_REPO="myassistant-flutter"
