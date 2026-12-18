@@ -182,8 +182,8 @@ async function ensureEveryTable() {
     "actions/store", "agents/tasks", "live/recorder", "memory/recent",
     "outcomes/store", "practice/store", "records/store", "routes/contacts",
     "routes/finance", "routes/usage", "services/email", "services/pendingPush",
-    "studio/store", "tools/searchCache", "clinic/store", "pro/store", "listings/store", "workspace/store", "connect/urgent", "connect/bookings", "rides/service", "orders/service", "accounts/service", "services/callCode",
-    "jyotish/store", "cashback/store", "offers/store", "billing/store", "users/capacity",
+    "studio/store", "tools/searchCache", "clinic/store", "pro/store", "listings/store", "workspace/store", "connect/urgent", "connect/bookings", "rides/service", "orders/service", "services/callCode",
+    "jyotish/store", "cashback/store", "billing/store", "users/capacity",
   ]) {
     await require("../src/" + m).migrate();
   }

@@ -10,7 +10,7 @@
  * Sponsored in the app. Its owner's data is not shared with anyone.
  */
 const router = require("express").Router();
-const listings = require("../listings/store");
+const listings = require("./store");
 
 router.get("/", async (_req, res) => {
   try {

@@ -5741,7 +5741,7 @@ function registerBuiltins() {
           type: "string",
           enum: [
             "settings", "home", "hub", "chat",
-            "documents", "clients", "finance", "stocks", "linked_accounts",
+            "documents", "clients", "finance", "stocks",
             "diagnostics", "mcp", "meetings", "reminders", "call_notes",
             "news", "focus", "avatar_identity", "connected_apps", "shortcuts",
             "shopping_list", "calendar", "voice_settings", "jyotish",
@@ -8016,8 +8016,7 @@ function registerBuiltins() {
       deviceAction: { type: "order_placed", order: r.order } };
     if (r.error === "no_provider") return null;
     return { ok: false, error: r.error, needs_details: r.needs ? [r.needs] : undefined,
-      data: { total: r.total }, speak: r.speak,
-      ...(r.error === "link_required" ? { deviceAction: { type: "open_app_screen", screen: "linked_accounts" } } : {}) };
+      data: { total: r.total }, speak: r.speak };
   }
 
   registry.register({
@@ -8218,8 +8217,7 @@ function registerBuiltins() {
         }
         if (r.error !== "no_provider") {
           return { ok: false, error: r.error, needs_details: r.needs ? [r.needs] : undefined,
-            data: { fare: r.fare, ride: r.ride }, speak: r.speak,
-            ...(r.error === "link_required" ? { deviceAction: { type: "open_app_screen", screen: "linked_accounts" } } : {}) };
+            data: { fare: r.fare, ride: r.ride }, speak: r.speak };
         }
       }
       const provider = args.provider || "uber";
@@ -9636,9 +9634,6 @@ function registerBuiltins() {
   // "Play my morning" and meeting prep (2026-09-30): play_daily_brief and
   // prepare_meeting — src/meetings/tools.js.
   require("../meetings/tools").registerBriefMeetingTools(registry);
-
-  // Offers & Savings (2026-12-06): my_offers, save_offer_interest — src/offers/tools.js.
-  require("../offers/tools").registerOfferTools(registry);
 }
 
 /** "in 2 hours", "tomorrow", "on Friday" — spoken, not ISO. */

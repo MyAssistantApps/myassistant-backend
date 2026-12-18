@@ -727,6 +727,34 @@ function catalogue() {
 /** A session turn older than this is not "the words just spoken" (GATE 0). */
 const STALE_TURN_MS = 45 * 1000;
 
+/** "wakes" → "wake", "replies" → "reply", "going" → "go": forms meet. */
+function memStem(w) {
+  if (w.length > 4 && w.endsWith("ies")) return w.slice(0, -3) + "y";
+  if (w.length > 5 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 4 && w.endsWith("ed")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+
+/**
+ * The user stating something about themselves — a preference, a habit, who
+ * they are — in English, romanised Hindi/Kannada/Tamil/Telugu, or their own
+ * script. Such a turn may be saved in other words ("I don't eat non-veg" →
+ * "is vegetarian"; "mujhe chai pasand hai" → "likes tea"). A question about
+ * something else ("Tell me the times. And the price.") is not one, so the
+ * gate still stops a memory the model inferred on its own.
+ */
+const OWN_PREFERENCE = new RegExp([
+  "\\b(from now on|in future|always|never|every (day|morning|night|week))\\b",
+  "\\bi\\s*(prefer|like|love|hate|dislike|enjoy|want|need|eat|drink|don'?t|do not|never|always|usually|am|'m|go|wake|sleep|work|live|use|speak)\\b",
+  "\\bi'?m\\b",
+  "\\b(mujhe|mujhko|mera|meri|mere|main|mai|hum|humko|nanage|nanna|nanu|enakku|ennoda|naaku|naa|nenu)\\b",
+  "(मुझे|मेरा|मेरी|मेरे|मैं|ನನಗೆ|ನನ್ನ|ನಾನು|எனக்கு|என்|நான்|నాకు|నా|నేను)",
+].join("|"), "iu");
+function saysOwnPreference(text) {
+  return OWN_PREFERENCE.test(String(text || ""));
+}
+
 /** Tools that put a call on a line — guarded by outcome, not by clock. */
 const CALL_TOOLS = new Set(["place_phone_call"]);
 
@@ -773,12 +801,15 @@ async function execute(name, rawArgs, ctx = {}) {
         `${Math.round((Date.now() - turn.at) / 1000)} s old`);
     }
     if (turnText.trim() && !stale) {
+      // Word FORMS meet ("wake" / "wakes", "replies" / "reply" — owner,
+      // 2026-12-18: preferences were not being remembered).
       const words = (t) =>
         new Set(
           String(t).toLowerCase()
             .replace(/[^\p{L}\p{N}\s]/gu, " ")
             .split(/\s+/)
             .filter((w) => w.length >= 4 && !MEM_STOP.has(w))
+            .map(memStem)
         );
       const said = words(turnText);
       const writing = words(
@@ -791,7 +822,7 @@ async function execute(name, rawArgs, ctx = {}) {
       // the wording shares nothing ("note that down for me").
       const askedToRemember =
         /\b(remember|note that|make a note|save that|don'?t forget|my name is|call me)\b/i
-          .test(turnText);
+          .test(turnText) || saysOwnPreference(turnText);
       if (writing.size && !overlap && !askedToRemember) {
         noteDecision(name, rawArgs, ctx, "refused",
           `nothing in "${turnText.slice(0, 60)}" says this`);

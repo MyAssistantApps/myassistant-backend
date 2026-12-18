@@ -387,9 +387,6 @@ async function addItems(userId, inputs, { source = "manual" } = {}) {
       items: sortItems(lines.map(itemOf)),
     };
   });
-  // Clothes, gadgets, beauty… added to the list become offer interests
-  // (offers/learn.js). Off the request's path; groceries never do.
-  try { require("../offers/learn").fromItems(uid, out.added).catch(() => {}); } catch (_) {}
   return out;
 }
 

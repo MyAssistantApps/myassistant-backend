@@ -152,7 +152,8 @@ const USER_TABLES = [
   ...require("../connect/bookings").USER_TABLES, // bookings made through a contact's assistant
   ...require("../rides/service").USER_TABLES, // cabs booked by voice, linked ride accounts
   ...require("../orders/service").USER_TABLES, // food, grocery, medicine and parcel orders
-  ...require("../accounts/service").USER_TABLES, // account links still in progress
+  // Linked Accounts was removed 2026-12-18; its table may still hold rows.
+  ["account_link_states", "user_id"],
   // 2026-11-14: which partner links they tapped — the erase guard found
   // this was left behind.
   ["affiliate_clicks", "user_id"],
@@ -162,6 +163,7 @@ const USER_TABLES = [
   ...require("../billing/store").USER_TABLES, // the wallet and its history (2026-11-28)
   ...require("../billing/growth").USER_TABLES, // invite code and who invited whom (2026-12-02)
   // 2026-12-06: Personalised Offers — the switch and every interest used.
+  // The feature was removed 2026-12-18; the tables still hold old rows.
   ["offer_prefs", "user_id"],
   ["offer_interests", "user_id"],
   ...require("../services/callCode").USER_TABLES, // verification-call codes (hashed)

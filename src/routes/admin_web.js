@@ -149,7 +149,7 @@ router.use("/api/cashback", require("../cashback/admin"));
 // The wallet: its switch, prices, plans, and credits given by hand.
 router.use("/api/wallet", require("../billing/admin"));
 // Sponsored listings: paid placement at the top of "Professionals near you".
-router.use("/api/sponsored", require("../offers/admin"));
+router.use("/api/sponsored", require("../listings/sponsoredAdmin"));
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */

@@ -359,10 +359,6 @@ app.use("/feedback", appAuth, perUserLimit, require("./feedback/routes"));
 app.use("/rides", appAuth, perUserLimit, require("./rides/routes"));
 // Orders placed by voice (food, groceries, medicines, parcels).
 app.use("/orders", appAuth, perUserLimit, require("./orders/routes"));
-// Link your Uber / Swiggy account (accounts/service.js): the sign-in
-// start and status are signed in; the company's redirect back is public.
-app.use("/accounts", appAuth, perUserLimit, require("./accounts/routes").accounts);
-app.use("/link", rateLimit({ windowMs: 60_000, max: 30, standardHeaders: true }), require("./accounts/routes").link);
 app.use("/usage", appAuth, require("./routes/usage").router);
 app.use("/finance", appAuth, require("./routes/finance").router);
 
@@ -371,8 +367,6 @@ app.use("/finance", appAuth, require("./routes/finance").router);
 app.use("/brief", appAuth, require("./routes/brief"));
 // EVERYDAY SERVICES (2026-11-04): partner links with our affiliate tracking.
 app.use("/go", appAuth, require("./routes/go"));
-// OFFERS & SAVINGS (2026-12-06): consent, "what we know", Partner Offers.
-app.use("/offers", appAuth, perUserLimit, require("./offers/routes"));
 // Cashback (2026-11-27): the affiliate network's purchase reports come in
 // without a sign-in (a secret in the URL), the user's own view with one.
 // The wallet (2026-11-28): credits by plan, recharges, what things cost.
@@ -471,8 +465,6 @@ app.use("/studio", appAuth, perUserLimit, require("./routes/studio"));
 // for everyone. The pictures are public (Image.network sends no header).
 const quoteCards = require("./routes/quoteCards");
 app.use("/quote-cards/img", quoteCards.images);
-// Offer card photos (offers/images.js): public, nothing personal in them.
-app.use("/offer-img", require("./offers/images").router());
 app.use("/quote-cards", appAuth, posterLimit, quoteCards.router);
 // NOTIFICATIONS (2026-10-19): the phone asks what to do with each new
 // notification — reply, inform, remember or nothing (src/notify/triage.js).

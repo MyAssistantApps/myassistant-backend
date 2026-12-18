@@ -113,8 +113,8 @@ async function ensureEveryTable() {
     "routes/finance", "routes/usage", "services/email", "services/pendingPush",
     "studio/store", "tools/searchCache", "shortcuts/store",
     "shopping/store", "kitchen/store", "platform/store", "platform/console",
-    "memory/episodes", "services/pnv", "clinic/store", "pro/store", "listings/store", "workspace/store", "connect/urgent", "connect/bookings", "rides/service", "orders/service", "accounts/service", "services/callCode",
-    "routes/go", "jyotish/store", "cashback/store", "offers/store", "billing/store", "billing/growth", "users/capacity",
+    "memory/episodes", "services/pnv", "clinic/store", "pro/store", "listings/store", "workspace/store", "connect/urgent", "connect/bookings", "rides/service", "orders/service", "services/callCode",
+    "routes/go", "jyotish/store", "cashback/store", "billing/store", "billing/growth", "users/capacity",
   ]) {
     await require("../src/" + m).migrate();
   }
@@ -171,6 +171,16 @@ const LEGACY_TABLES = {
   did_briefings: `user_id INTEGER NOT NULL, day TEXT NOT NULL, talk_id TEXT,
     status TEXT NOT NULL DEFAULT 'creating', result_url TEXT, script TEXT,
     created_at BIGINT NOT NULL, PRIMARY KEY (user_id, day)`,
+  // Linked Accounts (removed 2026-12-18).
+  account_link_states: `state TEXT PRIMARY KEY, user_id INTEGER NOT NULL, provider TEXT NOT NULL,
+    verifier TEXT NOT NULL DEFAULT '', created_at BIGINT NOT NULL`,
+  // Partner Offers / For You (removed 2026-12-18).
+  offer_prefs: `user_id INTEGER PRIMARY KEY, personal INTEGER, decided_at BIGINT,
+    notice_version TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
+    updated_at BIGINT NOT NULL`,
+  offer_interests: `id BIGSERIAL PRIMARY KEY, user_id INTEGER NOT NULL, topic TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'you', created_at BIGINT NOT NULL,
+    seen_at BIGINT, hidden INTEGER NOT NULL DEFAULT 0`,
   // The Plivo receptionist's tables (removed 2026-11-20).
   inbound_numbers: `phone TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at BIGINT NOT NULL`,
   inbound_settings: `user_id INTEGER PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT TRUE,

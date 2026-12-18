@@ -92,96 +92,8 @@ const test = {
   },
 };
 
-/* ------------------------------------------------------------------ *
- * SWIGGY — official MCP servers (Food, Instamart).
- * ------------------------------------------------------------------ */
-const SWIGGY_URLS = {
-  food: process.env.SWIGGY_MCP_FOOD_URL || "https://mcp.swiggy.com/food",
-  grocery: process.env.SWIGGY_MCP_IM_URL || "https://mcp.swiggy.com/im",
-};
-
-async function swiggyClient(userId, kind) {
-  const access = await require("../accounts/service").tokenFor(userId, "swiggy");
-  const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
-  const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
-  const client = new Client({ name: "myassistant", version: "1.0.0" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(SWIGGY_URLS[kind]), {
-    requestInit: { headers: { Authorization: `Bearer ${access}` } },
-  }));
-  const { tools } = await client.listTools();
-  // The tool names are Swiggy's; match them by what they do.
-  const pick = (...words) => tools.find((t) => words.every((w) => t.name.toLowerCase().includes(w)))?.name;
-  return {
-    client,
-    call: async (name, args) => {
-      if (!name) throw new Error("this Swiggy server has no such tool");
-      const r = await client.callTool({ name, arguments: args });
-      const text = (r.content || []).map((c) => c.text || "").join("\n");
-      try { return JSON.parse(text); } catch { return { text }; }
-    },
-    tools: {
-      search: pick("search") || pick("find"),
-      addToCart: pick("cart", "add") || pick("add", "item"),
-      cart: pick("get", "cart") || pick("cart"),
-      order: pick("place", "order") || pick("checkout"),
-      track: pick("track") || pick("order", "status"),
-      cancel: pick("cancel"),
-    },
-  };
-}
-
-const swiggy = {
-  id: "swiggy",
-  label: "Swiggy",
-  kinds: ["food", "grocery"],
-  available: () => Boolean(process.env.SWIGGY_CLIENT_ID && process.env.SWIGGY_ORDERS_ENABLED === "on"),
-  async quote({ kind, items = [], restaurant, userId }) {
-    const s = await swiggyClient(userId, kind);
-    try {
-      for (const item of items.length ? items : [restaurant]) {
-        const found = await s.call(s.tools.search, { query: restaurant ? `${item} ${restaurant}` : item });
-        const first = (found.items || found.results || found.restaurants || [])[0];
-        if (first) await s.call(s.tools.addToCart, { item_id: first.id || first.item_id, quantity: 1 });
-      }
-      const cart = await s.call(s.tools.cart, {});
-      return { total: cart.total ?? cart.to_pay ?? null, currency: "INR", etaMin: cart.eta ?? null,
-        summary: (cart.items || []).map((i) => i.name).join(", ") || items.join(", "), ref: cart.cart_id || "" };
-    } finally {
-      await s.client.close().catch(() => {});
-    }
-  },
-  async place({ kind, userId }) {
-    const s = await swiggyClient(userId, kind);
-    try {
-      const o = await s.call(s.tools.order, {});
-      return { externalId: String(o.order_id || o.id || ""), status: "placed", total: o.total ?? null, etaMin: o.eta ?? null };
-    } finally {
-      await s.client.close().catch(() => {});
-    }
-  },
-  async status(externalId, { userId, kind }) {
-    const s = await swiggyClient(userId, kind);
-    try {
-      const t = await s.call(s.tools.track, { order_id: externalId });
-      const map = { PLACED: "placed", CONFIRMED: "confirmed", PREPARING: "preparing", PICKED_UP: "out_for_delivery",
-        OUT_FOR_DELIVERY: "out_for_delivery", DELIVERED: "delivered", CANCELLED: "cancelled" };
-      return { status: map[String(t.status || "").toUpperCase()] || "confirmed", etaMin: t.eta ?? null,
-        partner: t.delivery_partner ? { name: t.delivery_partner.name, phone: t.delivery_partner.phone } : null,
-        otp: t.otp || t.delivery_otp || null };
-    } finally {
-      await s.client.close().catch(() => {});
-    }
-  },
-  async cancel(externalId, { userId, kind }) {
-    const s = await swiggyClient(userId, kind);
-    try {
-      await s.call(s.tools.cancel, { order_id: externalId });
-      return true;
-    } finally {
-      await s.client.close().catch(() => {});
-    }
-  },
-};
+/* Swiggy ordering on the user's own account was removed with Linked
+ * Accounts (2026-12-18): an order opens the Swiggy app instead. */
 
 /* ------------------------------------------------------------------ *
  * PORTER (parcels) and TATA 1MG (medicines): agreement first.
@@ -196,11 +108,11 @@ function awaitingAgreement(id, label, kinds, envKey) {
 const porter = awaitingAgreement("porter", "Porter", ["parcel"], "PORTER_API_KEY");
 const tata1mg = awaitingAgreement("tata1mg", "Tata 1mg", ["medicine"], "TATA1MG_API_KEY");
 
-const ALL = { test, swiggy, porter, tata1mg };
+const ALL = { test, porter, tata1mg };
 
 /** Providers that can take this kind of order now, real ones first. */
 function live(kind) {
-  return [swiggy, porter, tata1mg, test].filter((p) => {
+  return [porter, tata1mg, test].filter((p) => {
     try { return p.kinds.includes(kind) && p.available(); } catch { return false; }
   });
 }

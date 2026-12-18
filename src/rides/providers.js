@@ -95,110 +95,14 @@ const test = {
   },
 };
 
-/* ------------------------------------------------------------------ *
- * UBER — Ride Requests API (partner access required).
- * ------------------------------------------------------------------ */
-const UBER_API = process.env.UBER_API_BASE || "https://api.uber.com";
-const uber = {
-  id: "uber",
-  label: "Uber",
-  available: () => Boolean(process.env.UBER_CLIENT_ID && process.env.UBER_CLIENT_SECRET && process.env.UBER_RIDES_ENABLED === "on"),
-  // The rider's own linked token, refreshed when expired (accounts/service).
-  token: (userId) => require("../accounts/service").tokenFor(userId, "uber"),
-  async call(userId, path, { method = "GET", body } = {}) {
-    const r = await fetch(UBER_API + path, {
-      method,
-      headers: { Authorization: `Bearer ${await uber.token(userId)}`, "Content-Type": "application/json", "Accept-Language": "en_IN" },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!r.ok) throw Object.assign(new Error(`uber ${r.status}`), { status: r.status });
-    return r.status === 204 ? {} : r.json();
-  },
-  async estimate({ pickup, drop, userId }) {
-    const j = await uber.call(userId, "/v1.2/requests/estimate", { method: "POST", body: {
-      start_latitude: pickup.lat, start_longitude: pickup.lng, end_latitude: drop.lat, end_longitude: drop.lng } });
-    return { fare: j.fare?.value ?? null, currency: j.fare?.currency_code || "INR", etaMin: j.pickup_estimate ?? null,
-      product: j.product_id || "", fareId: j.fare?.fare_id };
-  },
-  async book({ pickup, drop, userId, fareId, productId }) {
-    const j = await uber.call(userId, "/v1.2/requests", { method: "POST", body: {
-      fare_id: fareId, product_id: productId,
-      start_latitude: pickup.lat, start_longitude: pickup.lng, end_latitude: drop.lat, end_longitude: drop.lng } });
-    return { externalId: j.request_id, status: mapUber(j.status), etaMin: j.eta ?? null };
-  },
-  async status(externalId, { userId }) {
-    const j = await uber.call(userId, `/v1.2/requests/${encodeURIComponent(externalId)}`);
-    return {
-      status: mapUber(j.status), etaMin: j.pickup?.eta ?? j.eta ?? null,
-      driver: j.driver ? { name: j.driver.name, phone: j.driver.phone_number, rating: j.driver.rating } : null,
-      vehicle: j.vehicle ? { model: `${j.vehicle.make || ""} ${j.vehicle.model || ""}`.trim(), plate: j.vehicle.license_plate } : null,
-      // Uber shows a trip PIN only when the rider has turned PIN
-      // verification on; its API does not always return one.
-      otp: j.pin || j.verification_code || null,
-    };
-  },
-  async cancel(externalId, { userId }) {
-    await uber.call(userId, `/v1.2/requests/${encodeURIComponent(externalId)}`, { method: "DELETE" });
-    return true;
-  },
-};
-function mapUber(s) {
-  return ({ processing: "searching", accepted: "accepted", arriving: "arriving", in_progress: "in_progress",
-    completed: "completed", rider_canceled: "cancelled", driver_canceled: "cancelled", no_drivers_available: "no_drivers" })[s] || "searching";
-}
+/* Uber and Ola booking on the user's own account was removed with
+ * Linked Accounts (2026-12-18): a ride request opens their app instead. */
 
-/* ------------------------------------------------------------------ *
- * OLA — partner booking API (XAPP token + rider authorisation).
- * ------------------------------------------------------------------ */
-const OLA_API = process.env.OLA_API_BASE || "https://devapi.olacabs.com";
-const ola = {
-  id: "ola",
-  label: "Ola",
-  available: () => Boolean(process.env.OLA_XAPP_TOKEN && process.env.OLA_RIDES_ENABLED === "on"),
-  async call(userId, path, { method = "GET", body } = {}) {
-    const access = await require("../accounts/service").tokenFor(userId, "ola");
-    const r = await fetch(OLA_API + path, {
-      method,
-      headers: { "X-APP-TOKEN": process.env.OLA_XAPP_TOKEN, Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(12_000),
-    });
-    if (!r.ok) throw Object.assign(new Error(`ola ${r.status}`), { status: r.status });
-    return r.json();
-  },
-  async estimate({ pickup, drop, userId }) {
-    const j = await ola.call(userId, `/v1/products?pickup_lat=${pickup.lat}&pickup_lng=${pickup.lng}&drop_lat=${drop.lat}&drop_lng=${drop.lng}&category=mini`);
-    const e = (j.ride_estimate || [])[0] || {};
-    return { fare: e.amount_min ?? null, currency: "INR", etaMin: (j.categories || [])[0]?.eta ?? null, product: "mini" };
-  },
-  async book({ pickup, drop, userId }) {
-    const j = await ola.call(userId, "/v1/bookings/create", { method: "POST", body: {
-      pickup_lat: pickup.lat, pickup_lng: pickup.lng, drop_lat: drop.lat, drop_lng: drop.lng, pickup_mode: "NOW", category: "mini" } });
-    return { externalId: j.booking_id, status: "searching" };
-  },
-  async status(externalId, { userId }) {
-    const j = await ola.call(userId, `/v1/bookings/track_ride?booking_id=${encodeURIComponent(externalId)}`);
-    const map = { CALL_DRIVER: "accepted", CLIENT_LOCATED: "arriving", IN_PROGRESS: "in_progress", COMPLETED: "completed", BOOKING_CANCELLED: "cancelled" };
-    return {
-      status: map[j.booking_status] || "searching",
-      etaMin: j.driver_eta ?? null,
-      driver: j.driver_name ? { name: j.driver_name, phone: j.driver_number } : null,
-      vehicle: j.cab_number ? { model: j.car_model, plate: j.cab_number } : null,
-      otp: j.otp?.start_trip?.value || j.otp || null,
-    };
-  },
-  async cancel(externalId, { userId }) {
-    await ola.call(userId, "/v1/bookings/cancel", { method: "POST", body: { booking_id: externalId, reason: "Plan changed" } });
-    return true;
-  },
-};
-
-const ALL = { test, uber, ola };
+const ALL = { test };
 
 /** The providers that can book right now, real ones first. */
 function live() {
-  return [uber, ola, test].filter((p) => {
+  return [test].filter((p) => {
     try { return p.available(); } catch { return false; }
   });
 }

@@ -120,9 +120,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       delete require.cache[require.resolve("../src/orders/service")];
     }
   });
-  await test("Swiggy, Porter and Tata 1mg stay off until their credentials are set", () => {
+  await test("Porter and Tata 1mg stay off until their credentials are set", () => {
     const p = require("../src/orders/providers").ALL;
-    assert.strictEqual(p.swiggy.available(), false);
     assert.strictEqual(p.porter.available(), false);
     assert.strictEqual(p.tata1mg.available(), false);
     delete process.env.ORDERS_TEST_PROVIDER;

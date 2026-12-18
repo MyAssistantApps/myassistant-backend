@@ -406,22 +406,6 @@ const page = (id) => `${M(id).url.replace(/\/$/, "")}/some/item?q=shoes`;
     assert.deepStrictEqual(clean.sharedUpi, []);
   });
 
-  await test("the offer-picture allowance counts today's pictures on disk, so a restart does not reset it", () => {
-    const fs = require("fs");
-    const path = require("path");
-    const os = require("os");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "img-count-"));
-    process.env.DATA_DIR = dir;
-    delete require.cache[require.resolve("../src/offers/images")];
-    const images = require("../src/offers/images");
-    fs.mkdirSync(images.DIR, { recursive: true });
-    for (const n of ["a", "b", "c"]) fs.writeFileSync(path.join(images.DIR, `${n}.jpg`), "x");
-    const old = path.join(images.DIR, "old.jpg");
-    fs.writeFileSync(old, "x");
-    fs.utimesSync(old, new Date(Date.now() - 3 * 86_400_000), new Date(Date.now() - 3 * 86_400_000));
-    assert.strictEqual(images._countToday(), 3);
-  });
-
   console.log(`\n${passed} passed`);
   await db.pool?.end?.().catch(() => {});
   process.exit(process.exitCode || 0);
