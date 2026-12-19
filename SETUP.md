@@ -10,7 +10,7 @@ other), plug in an Android phone with USB debugging, and run:
 ```
 
 It discards local changes in both repos (backed up to
-`~/.myassistant-setup-backups/`), resets them to `origin/hardening`, pulls
+`~/.myassistant-setup-backups/`), resets them to `origin/production`, pulls
 the secrets from the team Bitwarden account, starts Postgres and the
 backend, and launches the app on the phone. `./setup.sh --no-run` sets up
 without starting anything; `./setup.sh --help` lists the options.
@@ -19,8 +19,8 @@ The owner publishes the secrets once with `./setup.sh --publish-secrets`.
 
 The sections below are the same steps by hand.
 
-Gets the backend running on your machine against a local Postgres. Work
-happens on the `hardening` branch.
+Gets the backend running on your machine against a local Postgres. The
+live branch is `production` (a push to it deploys); see README.md.
 
 > **This repo is public.** Never commit `.env`, `firebase-adminsdk.json`,
 > keystores, or any key. `.gitignore` already blocks them — do not force-add.
@@ -37,7 +37,7 @@ happens on the `hardening` branch.
 ```bash
 git clone https://github.com/MyAssistantApps/myassistant-backend.git
 cd myassistant-backend
-git checkout hardening
+git checkout production
 npm ci
 ```
 
@@ -102,7 +102,7 @@ curl localhost:3000/health          # {"ok":true,...}
 ```
 
 To let a phone on the same Wi-Fi reach it, use your machine's LAN address
-(`hostname -I`) in the app's `BASE_URL` — see the Flutter repo's SETUP.md.
+(`hostname -I`) in the app's `BASE_URL` — see the Flutter repo's README.md.
 
 ## 5. Tests
 
