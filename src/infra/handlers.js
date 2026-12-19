@@ -53,7 +53,7 @@ function isTransient(e) {
 /**
  * Did this job's run already DO anything? Then it never runs again.
  * Every tool the turn started counts, not only world actions: email_send,
- * start_task, deep_research and add_finance_item are not filed as world
+ * start_task and deep_research are not filed as world
  * actions, and a second copy of any of them is the double effect this
  * guards (review, 2026-09-27). A run that died before its first tool —
  * on the model, where 2026-09-25's runs died — loses nothing going again.

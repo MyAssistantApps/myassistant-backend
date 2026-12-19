@@ -360,7 +360,6 @@ app.use("/rides", appAuth, perUserLimit, require("./rides/routes"));
 // Orders placed by voice (food, groceries, medicines, parcels).
 app.use("/orders", appAuth, perUserLimit, require("./orders/routes"));
 app.use("/usage", appAuth, require("./routes/usage").router);
-app.use("/finance", appAuth, require("./routes/finance").router);
 
 // TODAY BRIEF — one aggregate fetch for the home dashboard (agenda,
 // promises, unread agent messages, circle, weather, headlines).

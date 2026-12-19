@@ -7,7 +7,7 @@
  *                 events when Google is linked, time-sorted
  *   • tomorrow  — tomorrow's timed reminders and meetings (Home shows them
  *                 once today is done)
- *   • dates     — birthdays and bills today or tomorrow (Home's cards)
+ *   • dates     — birthdays today or tomorrow (Home's cards)
  *   • weather_note — one line worth knowing about the next hours (rain on
  *                 its way, a very hot or strong-sun afternoon), else null
  *   • promises  — open commitments Hari heard the user make
@@ -141,9 +141,9 @@ async function daysOf(uid, tzOffsetMin) {
   return { today: today.slice(0, 10), tomorrow: tomorrow.slice(0, 6), failed };
 }
 
-/// Birthdays and bills TODAY or TOMORROW (2026-09-29), for Home's cards:
-/// "Amma's birthday · tomorrow", "Home loan EMI · ₹12000 · today". The
-/// same sources the month calendar paints; nothing new is stored.
+/// Birthdays TODAY or TOMORROW (2026-09-29), for Home's cards:
+/// "Amma's birthday · tomorrow". The same source the month calendar
+/// paints; nothing new is stored.
 async function datesOf(uid, tzOffsetMin) {
   const now = Date.now();
   const days = ["today", "tomorrow"].map((when, offset) => {
@@ -164,23 +164,6 @@ async function datesOf(uid, tzOffsetMin) {
       if (!hit) continue;
       const name = String(r.name || "").slice(0, 60);
       out.push({ kind: "birthday", title: `${name}'s ${r.label || "birthday"}`, person: name, when: hit.when });
-    }
-  } catch (_) {}
-  // EMIs and bills recur monthly on their due_day; money coming IN is not
-  // something to act on.
-  try {
-    const items = await require("../routes/finance").listItems(uid);
-    for (const it of items) {
-      if (it.kind === "income") continue;
-      const hit = days.find((x) => x.day === Number(it.due_day));
-      if (!hit) continue;
-      out.push({
-        kind: "payment",
-        title:
-          String(it.name || "Payment").slice(0, 80) +
-          (Number.isFinite(Number(it.amount)) ? ` · ₹${Math.round(Number(it.amount))}` : ""),
-        when: hit.when,
-      });
     }
   } catch (_) {}
   return out.slice(0, 6);

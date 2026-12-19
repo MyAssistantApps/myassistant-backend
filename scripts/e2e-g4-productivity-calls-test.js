@@ -1260,7 +1260,7 @@ let analysisReply = () => "{}";
     });
 
     /* ================================================================ */
-    console.log("\nhome brief: tomorrow, birthdays and bills, promise dates, weather");
+    console.log("\nhome brief: tomorrow, birthdays, promise dates, weather");
     /* ================================================================ */
 
     // Headlines and weather are outside sources: stubbed here like every
@@ -1309,7 +1309,7 @@ let analysisReply = () => "{}";
         } finally { gcal.events = saved; }
       });
 
-      await atest("GET /brief brings birthdays and bills for today and tomorrow, and dates each promise", async () => {
+      await atest("GET /brief brings birthdays for today and tomorrow, and dates each promise", async () => {
         const now = Date.now();
         const md = (offset) => {
           const d = new Date(midnight(offset) + 330 * 60e3);
@@ -1321,11 +1321,6 @@ let analysisReply = () => "{}";
         await db.run(
           `INSERT INTO person_dates (user_id, person_id, label, month, day, created_at) VALUES ($1,$2,'birthday',$3,$4,$5)`,
           [U1, amma.id, md(1).m, md(1).d, now]);
-        await require("../src/routes/finance").listItems(U1); // creates the table
-        await db.run(
-          `INSERT INTO finance_items (user_id, kind, name, amount, due_day, created_at)
-           VALUES ($1,'emi','Home loan EMI',12000,$2,$3), ($1,'income','Salary',90000,$2,$3)`,
-          [U1, md(0).d, now]);
         // Due before tonight's midnight, whatever time the test runs.
         const due = midnight(1) - 30e3;
         await db.run(
@@ -1335,8 +1330,8 @@ let analysisReply = () => "{}";
         const b = (await api("GET", "/brief")).json;
         assert.deepStrictEqual(b.dates.filter((x) => x.kind === "birthday"),
           [{ kind: "birthday", title: "Amma's birthday", person: "Amma", when: "tomorrow" }]);
-        assert.deepStrictEqual(b.dates.filter((x) => x.kind === "payment"),
-          [{ kind: "payment", title: "Home loan EMI · ₹12000", when: "today" }], "money coming in is not a bill");
+        assert.deepStrictEqual(b.dates.filter((x) => x.kind !== "birthday"), [],
+          "the Finance feature is gone: no bills on Home");
         const p = b.promises.find((x) => x.text === "To Ravi: Send the revised quote");
         assert.ok(p, JSON.stringify(b.promises));
         assert.strictEqual(p.owed_to, "Ravi");

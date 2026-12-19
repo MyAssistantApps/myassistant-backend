@@ -283,7 +283,7 @@ async function test(name, fn) {
     }
   });
   await test("writes, device actions and money never do", () => {
-    for (const n of ["create_reminder", "cancel_scheduled_task", "add_finance_item", "remember_fact",
+    for (const n of ["create_reminder", "cancel_scheduled_task", "remember_fact",
       "send_agent_message", "place_phone_call", "pay_by_upi", "order_food", "send_developer_feedback",
       "create_document", "start_task", "shopping_list_add", "set_alarm", "phone_control"]) {
       assert.ok(!registry.isParallelSafe(n), n);

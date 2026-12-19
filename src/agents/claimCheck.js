@@ -285,13 +285,11 @@ const FAMILIES = [
             "save_upi_id",
             // "Logged your water", "noted it down", "I've saved today's list".
             "plan_my_day", "complete_priority", "add_habit", "check_habit",
-            // EVERY TOOL THAT SAVES WHAT THE USER TOLD IT (2026-09-27). "I've
-            // saved your bike EMI" after add_finance_item was rewritten into
-            // "that wasn't saved", and the live model was told to add it
-            // again — add_finance_item does not de-duplicate, so the EMI was
-            // recorded twice. A saving tool no family names can never back
-            // the words it is described with.
-            "remember_person_date", "add_finance_item", "update_finance_item",
+            // EVERY TOOL THAT SAVES WHAT THE USER TOLD IT (2026-09-27). A
+            // save that was rewritten into "that wasn't saved" made the live
+            // model add it again, recording it twice. A saving tool no family
+            // names can never back the words it is described with.
+            "remember_person_date",
             "add_standing_instruction", "remember_event", "remember_case",
             "update_my_profile",
             // "Saved Ravi's home address" (2026-09-30).

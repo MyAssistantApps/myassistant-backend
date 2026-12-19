@@ -92,7 +92,7 @@ const USER_TABLES = [
   ["client_notes", "user_id"], // …and their dated case notes
   ["commitments", "user_id"], // promises the assistant tracks
   ["contacts", "user_id"], // mirrored address book
-  ["finance_items", "user_id"],
+  ["finance_items", "user_id"], // legacy (Finance feature removed 2026-12-19); the table stays until the owner drops it
   ["meetings", "user_id"],
   ["payment_requests", "user_id"],
   ["fulfillment_tasks", "user_id"],

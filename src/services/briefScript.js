@@ -145,14 +145,6 @@ function factsOf(b, { now = Date.now(), tzOffsetMin = 330, address = "Sir", miss
     .filter((d) => d.kind === "birthday")
     .slice(0, 3)
     .map((d) => ({ person: clean(d.person, 40), title: clean(d.title, 80), when: d.when === "tomorrow" ? "tomorrow" : "today" }));
-  const bills = dates
-    .filter((d) => d.kind === "payment")
-    .slice(0, 3)
-    .map((d) => {
-      const [name, amount] = String(d.title || "").split(" · ");
-      return { name: clean(name, 60) || "A payment", amount: amount ? clean(amount, 20) : null,
-        when: d.when === "tomorrow" ? "tomorrow" : "today" };
-    });
 
   const tomorrow = (Array.isArray(b?.tomorrow) ? b.tomorrow : [])
     .filter((a) => Number.isFinite(a.at))
@@ -177,7 +169,6 @@ function factsOf(b, { now = Date.now(), tzOffsetMin = 330, address = "Sir", miss
     missedCalls: [...calls].slice(0, 3).map(([name, count]) => ({ name, count })),
     promises,
     birthdays,
-    bills,
     weatherNow: weatherNow(b?.weather_line),
     weatherNote: b?.weather_note?.text ? clean(b.weather_note.text, 80) : null,
     weatherKind: b?.weather_note?.kind || null,
@@ -294,9 +285,6 @@ function template(f) {
     out.push(p.to ? `You promised ${p.to}: ${what}.${due}` : `You promised to ${what}.${due}`);
   }
   for (const d of f.birthdays) out.push(d.when === "today" ? `It is ${d.title} today.` : `Tomorrow is ${d.title}.`);
-  for (const bill of f.bills) {
-    out.push(bill.amount ? `${bill.name}, ${bill.amount}, is due ${bill.when}.` : `${bill.name} is due ${bill.when}.`);
-  }
 
   if (f.weatherNote) {
     const tail = f.weatherKind === "rain" ? ", so keep an umbrella handy" : f.weatherKind === "heat" ? ", so drink plenty of water" : "";
@@ -331,7 +319,7 @@ const SYSTEM = [
   'OPEN with exactly one greeting: "<greeting>, <address>." (for example "Good morning, Sir.").',
   "Never use the address again and never use the owner's name.",
   "ORDER: today's meetings and reminders in time order; anything still open from earlier; missed",
-  "calls; promises owed; birthdays and bills; the weather; unread messages (count and who only).",
+  "calls; promises owed; birthdays; the weather; unread messages (count and who only).",
   "In the evening say briefly what is left today, then tomorrow's first things.",
   "STYLE: warm, calm, plain sentences like a trusted secretary. No lists, headings, markdown,",
   "emojis or stage directions. Times as written in the facts.",
@@ -463,7 +451,7 @@ async function scriptFor(uid, brief, opts = {}) {
 
   const empty =
     !f.meetings.length && !f.reminders.length && !f.earlier.length && !f.missedCalls.length &&
-    !f.promises.length && !f.birthdays.length && !f.bills.length && !f.messages;
+    !f.promises.length && !f.birthdays.length && !f.messages;
   const out = {
     part: f.part,
     title: TITLE[f.part],

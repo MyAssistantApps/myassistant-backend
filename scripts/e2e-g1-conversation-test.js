@@ -15,7 +15,7 @@
  *     these once drove are gone: their audio framing, barge-in and Live
  *     model settings went with them.)
  *   - memory (remember -> recall -> forget), plans (start_task -> planner ->
- *     driver), finance, Momentum, schedule_task and the widget's /tasks/quick
+ *     driver), Finance and Momentum (both removed), schedule_task and the widget's /tasks/quick
  *     through the job handler, deep research, the proactive sweep producing
  *     its pushes, and recent-context injection into a new session.
  *
@@ -200,7 +200,6 @@ function isoLocal(ms, tz = 330) {
   // Logic; this server is its tool server and memory (src/ai/).
   app.use("/ai", appAuth, require("../src/ai/routes"));
   app.use("/tasks", appAuth, require("../src/routes/tasks"));
-  app.use("/finance", appAuth, require("../src/routes/finance").router);
   app.use("/momentum", appAuth, require("../src/momentum/routes"));
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -427,38 +426,24 @@ function isoLocal(ms, tz = 330) {
         "remember_person_date, and the tool is neither a world action nor a family tool)");
     });
 
-    await atest("DEFECT: an EMI that WAS saved is not called a failure ('I've saved your bike EMI')", async () => {
+    /* ================================================================ */
+    console.log("\nthe app's conversation: Finance, Momentum and plans");
+    /* ================================================================ */
+
+    await atest("Finance is gone: its tools are not offered and cannot be called, and /finance is not served", async () => {
       const s = conversation();
-      await s.hear("I have a bike EMI of 3500 at 11 percent, it comes on the 5th");
-      const a = await s.call("add_finance_item",
-        { kind: "emi", name: "Bike EMI", amount: 3500, interest_rate: 11, due_day: 5 });
-      assert.strictEqual(a.ok, true, JSON.stringify(a));
-      const r = await s.says("I've saved your bike EMI of 3500 at 11 percent in your finance section.");
-      assert.strictEqual(r.corrected, false, "a true save was contradicted");
-    });
-
-    /* ================================================================ */
-    console.log("\nthe app's conversation: finance, Momentum and plans reach the app's screens");
-    /* ================================================================ */
-
-    await atest("finance: a voice-added EMI and an app-added salary make one plan, highest interest first", async () => {
-      // (The bike EMI above came in by voice.)
-      await registry.execute("add_finance_item",
-        { kind: "emi", name: "Gold loan", amount: 2000, interest_rate: 18, outstanding: 40000 }, { userId: UID });
-      const add = await api("POST", "/finance", { kind: "income", name: "Salary", amount: 60000, due_day: 1 });
-      assert.strictEqual(add.status, 200, JSON.stringify(add.body));
-      const g = await api("GET", "/finance");
-      assert.strictEqual(g.status, 200);
-      const names = g.body.items.map((i) => i.name);
-      for (const n of ["Bike EMI", "Gold loan", "Salary"]) assert.ok(names.includes(n), `${n} on the Finance screen`);
-      assert.strictEqual(g.body.summary.monthly_income, 60000);
-      assert.strictEqual(g.body.summary.monthly_emi, 5500);
-      assert.strictEqual(g.body.summary.surplus, 54500);
-      const plan = await registry.execute("get_finance_plan", {}, { userId: UID });
-      const text = plan.data.result;
-      assert.ok(text.indexOf("Gold loan") < text.indexOf("Bike EMI"), "18% is listed before 11%");
-      assert.match(text, /surplus ₹54500\/mo/);
-      assert.match(text, /total debt outstanding ₹40000/);
+      const c = await s.hear("I have a bike EMI of 3500 at 11 percent, it comes on the 5th");
+      const offered = c.tools.map((d) => d.name);
+      for (const n of ["add_finance_item", "get_finance_plan", "update_finance_item", "remove_finance_item"]) {
+        assert.ok(!offered.includes(n), `${n} not offered`);
+        assert.ok(!registry.get(n), `${n} not registered`);
+      }
+      const r = await api("POST", "/ai/tool", {
+        sessionId: s.sessionId, turnId: s.turnId, name: "add_finance_item",
+        args: { kind: "emi", name: "Bike EMI", amount: 3500 }, userText: s.text,
+      });
+      assert.notStrictEqual(r.status, 200, "and not callable: " + JSON.stringify(r.body).slice(0, 200));
+      assert.strictEqual((await api("GET", "/finance")).status, 404);
     });
 
     await atest("Momentum is gone: its tools are not offered and cannot be called", async () => {

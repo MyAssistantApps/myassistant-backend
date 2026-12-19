@@ -4382,218 +4382,6 @@ function registerBuiltins() {
   });
 
   registry.register({
-    name: "add_finance_item",
-    description:
-      "Record a money item in the user's finance section — an EMI ('I " +
-      "have a bike EMI of 3500 at 11 percent'), an expected income ('I " +
-      "get 2000 on the 15th'), or a recurring expense (rent, fees). " +
-      "Amounts are monthly rupees. Use whenever the user states an EMI, " +
-      "loan, income or recurring expense they want tracked. ALWAYS pass " +
-      "due_day when the user gives ANY timing — 'tomorrow', 'on the 15th', " +
-      "'every 3rd' — converted to the day of month; due_day is what places " +
-      "the item on their calendar every month. Do NOT also create a " +
-      "reminder for it: the calendar shows finance items by itself.",
-    risk: "low",
-    inputSchema: {
-      type: "object",
-      properties: {
-        kind: { type: "string", enum: ["income", "emi", "expense"] },
-        name: { type: "string", description: "Short label ('Bike EMI', 'Salary')" },
-        amount: { type: "number", description: "Monthly amount in rupees" },
-        interest_rate: {
-          type: "number",
-          description: "Annual interest % (EMIs only)",
-        },
-        due_day: {
-          type: "integer",
-          description:
-            "Day of month it hits (1-31). Convert any stated timing " +
-            "('tomorrow', 'the 15th') to this — required for the calendar.",
-        },
-        outstanding: {
-          type: "number",
-          description: "Remaining loan principal in rupees (EMIs), if known",
-        },
-      },
-      required: ["kind", "name", "amount"],
-    },
-    async execute(args, ctx) {
-      if (!ctx.userId) return { ok: false, error: "not signed in" };
-      try {
-        const db = require("../db");
-        // listItems owns the CREATE TABLE — run it first so a voice-add
-        // works even if the Finance screen was never opened.
-        await require("../routes/finance").listItems(ctx.userId);
-        const kind = ["income", "emi", "expense"].includes(args.kind)
-          ? args.kind : "expense";
-        const amount = Number(args.amount);
-        if (!Number.isFinite(amount) || amount <= 0) {
-          return { ok: false, error: "a positive amount is needed" };
-        }
-        await db.run(
-          `INSERT INTO finance_items
-             (user_id, kind, name, amount, interest_rate, due_day, outstanding, created_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [
-            ctx.userId, kind,
-            String(args.name || kind).trim().slice(0, 80),
-            amount,
-            Number(args.interest_rate) || 0,
-            Number.isInteger(args.due_day) ? args.due_day : 0,
-            Number(args.outstanding) || 0,
-            Date.now(),
-          ]
-        );
-        return {
-          ok: true,
-          data: { saved: true },
-          speak: `Noted — ${args.name}, ₹${amount} monthly${kind === "emi" && args.interest_rate ? ` at ${args.interest_rate} percent` : ""}. It's in your finance section.`,
-        };
-      } catch (e) {
-        console.error("add_finance_item:", e.message);
-        return { ok: false, error: "couldn't save that — try once more" };
-      }
-    },
-  });
-
-  registry.register({
-    name: "get_finance_plan",
-    description:
-      "The user's full finance picture — incomes, EMIs (with interest " +
-      "rates and outstanding principal), expenses, monthly surplus. Use " +
-      "for ANY money-planning question: 'which EMI should I close first', " +
-      "'can I afford X', 'plan my finances', 'I'm getting 2000 on the " +
-      "15th, how should I use it'. Rule of thumb to apply: put spare money " +
-      "against the HIGHEST-INTEREST debt first (after keeping a small " +
-      "buffer). Give concrete numbers and put a structured plan on screen " +
-      "with present_text for anything beyond a one-liner.",
-    risk: "low",
-    inputSchema: { type: "object", properties: {} },
-    async execute(_args, ctx) {
-      if (!ctx.userId) return { ok: false, error: "not signed in" };
-      const { listItems, summarize } = require("../routes/finance");
-      const items = await listItems(ctx.userId);
-      if (!items.length) {
-        return {
-          ok: true,
-          data: {
-            result:
-              "No finance items recorded yet. Offer to note their EMIs, " +
-              "incomes and expenses (add_finance_item) — or they can add " +
-              "them in the Finance section of the app.",
-          },
-        };
-      }
-      const s = summarize(items);
-      const lines = items.map((i) => {
-        if (i.kind === "emi") {
-          return `EMI: ${i.name} — ₹${i.amount}/mo at ${i.interest_rate}%` +
-            (i.outstanding ? `, ₹${i.outstanding} outstanding` : "") +
-            (i.due_day ? `, due day ${i.due_day}` : "");
-        }
-        return `${i.kind}: ${i.name} — ₹${i.amount}/mo` +
-          (i.due_day ? `, day ${i.due_day}` : "");
-      });
-      return {
-        ok: true,
-        data: {
-          result:
-            lines.join("\n") +
-            `\nTotals: income ₹${s.monthly_income}/mo, EMIs ₹${s.monthly_emi}/mo, ` +
-            `expenses ₹${s.monthly_expense}/mo, surplus ₹${s.surplus}/mo, ` +
-            `total debt outstanding ₹${s.total_debt}.`,
-        },
-      };
-    },
-  });
-
-  registry.register({
-    name: "remove_finance_item",
-    description:
-      "Delete a finance item by its name ('remove the bike EMI', 'my rent " +
-      "changed — delete it'). Exact-ish name match on the user's items.",
-    risk: "low",
-    inputSchema: {
-      type: "object",
-      properties: { name: { type: "string" } },
-      required: ["name"],
-    },
-    async execute(args, ctx) {
-      if (!ctx.userId) return { ok: false, error: "not signed in" };
-      const db = require("../db");
-      const { listItems } = require("../routes/finance");
-      const items = await listItems(ctx.userId);
-      const q = String(args.name || "").toLowerCase().trim();
-      const hit = items.find((i) => i.name.toLowerCase() === q) ||
-        items.find((i) => i.name.toLowerCase().includes(q) && q.length >= 3);
-      if (!hit) return { ok: false, error: `no finance item matching "${args.name}"` };
-      await db.run(`DELETE FROM finance_items WHERE id=$1 AND user_id=$2`,
-        [hit.id, ctx.userId]);
-      return { ok: true, speak: `Removed ${hit.name} from your finance section.` };
-    },
-  });
-
-  registry.register({
-    name: "update_finance_item",
-    description:
-      "Change an existing finance item by name — its due day ('my bike EMI " +
-      "hits on the 3rd'), amount, interest rate, or outstanding principal. " +
-      "Use this instead of deleting and re-adding. Setting due_day places " +
-      "the item on the user's calendar every month.",
-    risk: "low",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "Which item ('bike EMI')" },
-        due_day: { type: "integer", description: "Day of month (1-31)" },
-        amount: { type: "number", description: "New monthly rupees" },
-        interest_rate: { type: "number", description: "Annual interest %" },
-        outstanding: { type: "number", description: "Remaining principal ₹" },
-      },
-      required: ["name"],
-    },
-    async execute(args, ctx) {
-      if (!ctx.userId) return { ok: false, error: "not signed in" };
-      const db = require("../db");
-      const { listItems } = require("../routes/finance");
-      const items = await listItems(ctx.userId);
-      const q = String(args.name || "").toLowerCase().trim();
-      const hit = items.find((i) => i.name.toLowerCase() === q) ||
-        items.find((i) => i.name.toLowerCase().includes(q) && q.length >= 3);
-      if (!hit) return { ok: false, error: `no finance item matching "${args.name}"` };
-      const sets = [];
-      const vals = [];
-      let i = 1;
-      const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
-      if (num(args.due_day) !== null && args.due_day >= 1 && args.due_day <= 31) {
-        sets.push(`due_day = $${i++}`); vals.push(Math.round(args.due_day));
-      }
-      if (num(args.amount) !== null && args.amount > 0) {
-        sets.push(`amount = $${i++}`); vals.push(args.amount);
-      }
-      if (num(args.interest_rate) !== null && args.interest_rate >= 0) {
-        sets.push(`interest_rate = $${i++}`); vals.push(args.interest_rate);
-      }
-      if (num(args.outstanding) !== null && args.outstanding >= 0) {
-        sets.push(`outstanding = $${i++}`); vals.push(args.outstanding);
-      }
-      if (!sets.length) return { ok: false, error: "nothing to change" };
-      vals.push(hit.id, ctx.userId);
-      await db.run(
-        `UPDATE finance_items SET ${sets.join(", ")} WHERE id=$${i++} AND user_id=$${i}`,
-        vals
-      );
-      const bits = [];
-      if (args.due_day) bits.push(`due on the ${args.due_day}`);
-      if (args.amount) bits.push(`₹${args.amount} a month`);
-      return {
-        ok: true,
-        speak: `Updated ${hit.name}${bits.length ? " — " + bits.join(", ") : ""}.`,
-      };
-    },
-  });
-
-  registry.register({
     name: "present_text",
     description:
       "Put a WRITTEN piece on the user's screen to READ — a speech, meeting script, " +
@@ -5741,7 +5529,7 @@ function registerBuiltins() {
           type: "string",
           enum: [
             "settings", "home", "hub", "chat",
-            "documents", "clients", "finance", "stocks",
+            "documents", "clients", "stocks",
             "diagnostics", "mcp", "meetings", "reminders", "call_notes",
             "news", "focus", "avatar_identity", "connected_apps", "shortcuts",
             "shopping_list", "calendar", "voice_settings", "jyotish",
@@ -5771,7 +5559,7 @@ function registerBuiltins() {
       const screen = String(args.screen || "").toLowerCase().trim();
       const ALLOWED = [
         "settings", "home", "hub", "chat", "documents", "clients",
-        "finance", "stocks", "diagnostics", "mcp", "meetings", "reminders",
+        "stocks", "diagnostics", "mcp", "meetings", "reminders",
         "call_notes", "news", "focus", "avatar_identity", "connected_apps", "shortcuts",
         "shopping_list", "calendar", "voice_settings", "jyotish",
       ];
@@ -5833,7 +5621,7 @@ function registerBuiltins() {
       const LABEL = {
         settings: "your settings", home: "Home", hub: "the Hub", chat: "your messages",
         documents: "your documents", clients: "your clients",
-        finance: "your finances", stocks: "your stocks",
+        stocks: "your stocks",
         diagnostics: "diagnostics", mcp: "your connected servers",
         meetings: "your meetings", reminders: "your reminders",
         call_notes: "your call notes", news: "the news",
@@ -5861,7 +5649,7 @@ function registerBuiltins() {
       "my banking app'. USE THIS FIRST for any plain 'open X' request — " +
       "EXCEPT when X is one of this assistant's own screens (news, " +
       "calendar, reminders, shopping list, documents, meetings, settings, " +
-      "clients, finances, focus, shortcuts): those are open_app_screen.\n" +
+      "clients, focus, shortcuts): those are open_app_screen.\n" +
       "THERE IS NO LIST. The phone looks up what it actually has installed " +
       "and opens it, so do NOT refuse because an app sounds unfamiliar — " +
       "pass the name through and let the phone answer. Only if it comes " +

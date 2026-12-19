@@ -319,7 +319,7 @@ const SEED_WORLD = new Set([
   // on a third party's service.
   "create_calendar_event", "update_calendar_event", "delete_calendar_event",
   "set_timer", "complete_commitment", "configure_assistant",
-  "remove_finance_item", "remove_standing_instruction", "set_morning_brief",
+  "remove_standing_instruction", "set_morning_brief",
   // 2026-09-23: a reply leaves the mailbox, a payment screen moves money.
   "email_reply", "pay_by_upi", "save_upi_id",
   "scan_business_card", "record_meeting",
@@ -343,7 +343,7 @@ const READ_ONLY_LEGACY = new Set([
   "indian_case_law", "convert_currency", "search_flights", "get_horoscope", "recall_memory",
   "lookup_person", "list_reminders", "list_calendar_events", "list_scheduled_tasks",
   "search_documents", "find_document", "get_last_document", "list_person_documents",
-  "list_expiring_documents", "get_finance_plan", "list_entries", "recall_conversation",
+  "list_expiring_documents", "list_entries", "recall_conversation",
   "recall_meeting", "list_my_commitments", "check_recent_actions", "check_task_outcomes",
   "list_my_errands", "check_payments", "check_patient_dues", "call_recall",
   "get_current_location", "momentum_status", "get_app_usage",

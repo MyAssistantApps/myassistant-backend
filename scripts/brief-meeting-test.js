@@ -87,7 +87,6 @@ const sampleBrief = () => ({
   tomorrow: [{ kind: "meeting", title: "Board call", name: "Board call", place: "", at: at(34) }],
   dates: [
     { kind: "birthday", title: "Amma's birthday", person: "Amma", when: "today" },
-    { kind: "payment", title: "Home loan EMI · ₹12000", when: "today" },
   ],
   promises: [{ id: 9, text: "To Ravi: Send the revised quote", owed_to: "Ravi", due_at: at(20),
     due_label: "due today" }],
@@ -110,7 +109,7 @@ const sampleBrief = () => ({
     assert.deepStrictEqual(f.reminders, [{ title: "Call the bank", time: "11 am" }, { title: "Pick up medicines", time: null }]);
     assert.deepStrictEqual(f.missedCalls, [{ name: "Ravi", count: 2 }, { name: "an unsaved number", count: 1 }],
       "a number is never read out digit by digit");
-    assert.deepStrictEqual(f.bills, [{ name: "Home loan EMI", amount: "₹12000", when: "today" }]);
+    assert.strictEqual(f.bills, undefined, "the Finance feature is gone: no bills in the brief");
     assert.deepStrictEqual(f.promises, [{ text: "Send the revised quote", to: "Ravi", due: "due today" }]);
     assert.deepStrictEqual(f.messages, { count: 1, from: "Priya" }, "who, never what: their words stay out");
     assert.ok(!JSON.stringify(f).includes("911"));
@@ -146,7 +145,6 @@ const sampleBrief = () => ({
     assert.match(t, /Call the bank at 11 am and Pick up medicines/);
     assert.match(t, /missed calls from Ravi, twice/);
     assert.match(t, /You promised Ravi: send the revised quote\. It is due today\./);
-    assert.match(t, /Home loan EMI, ₹12000, is due today\./);
     assert.match(t, /Rain likely 5 pm to 7 pm, so keep an umbrella handy\./);
     assert.match(t, /one unread message, from Priya/);
     assert.ok(t.endsWith(f.offer.say));
@@ -179,7 +177,9 @@ const sampleBrief = () => ({
     assert.match(S.problemWith("Sir, yes Sir. Sir, " + ok, f, "Hariraj"), /title/);
     assert.match(S.problemWith("**Good morning** " + ok, f, "Hariraj"), /markup/);
     assert.match(S.problemWith("Hi.", f), /length/);
-    assert.strictEqual(S.problemWith("Your EMI of ₹12,000 is due today, Sir, and nothing else is planned.", f), null,
+    const g = S.factsOf({ agenda: [{ kind: "reminder", id: 5, title: "Send ₹12000 to Ravi", at: null }] },
+      { now: MORNING, tzOffsetMin: TZ });
+    assert.strictEqual(S.problemWith("Please send ₹12,000 to Ravi today, Sir, and nothing else is planned for you.", g), null,
       "12,000 is the 12000 in the facts");
   });
 
@@ -214,7 +214,7 @@ const sampleBrief = () => ({
       const f = JSON.parse(msgs[0].content);
       assert.strictEqual(f.meetings[0].time, "10:30 am", "the model is handed the facts");
       return JSON.stringify({ script: "Good morning, Sir. Your Design review is at 10:30 am in Room 4, " +
-        "and the bank call at 11 am. Amma's birthday is today, and your Home loan EMI of ₹12000 is due. " +
+        "and the bank call at 11 am. Amma's birthday is today. " +
         "Rain is likely from 5 pm to 7 pm. " + f.offer.say });
     };
     const out = await S.scriptFor(101, sampleBrief(), { now: MORNING, tzOffsetMin: TZ });

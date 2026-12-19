@@ -602,13 +602,11 @@ const src = (f) => fs.readFileSync(__dirname + "/../src/" + f, "utf8");
             remember_case: { title: "Property dispute", person: "Ravi" },
             remember_event: { title: "Ravi's hearing", when: "2026-10-03T11:00:00+05:30", person: "Ravi" },
             remember_person_date: { person: "Amma", date: "03-14", label: "birthday" },
-            add_finance_item: { kind: "emi", name: "Bike EMI", amount: 3500, interest_rate: 11, due_day: 5 },
-            update_finance_item: { name: "Bike EMI", due_day: 3 },
             remember_address: { name: "Ravi", address: "12, 4th Cross, Jayanagar, Bengaluru 560011" },
           };
           const SAID = ["I've saved that.", "Done, I've written that down.", "Noted it down."];
           const bad = [];
-          for (const name of [...registry.EFFECTIVE.memoryWrites, "add_finance_item", "update_finance_item"]) {
+          for (const name of registry.EFFECTIVE.memoryWrites) {
             if (!SAMPLE[name]) { bad.push(`${name}: a new saving tool — give it sample arguments here`); continue; }
             const res = await registry.get(name).execute(SAMPLE[name], vctx);
             if (!res || res.ok === false) { bad.push(`${name} did not save: ${res && res.error}`); continue; }
@@ -620,7 +618,7 @@ const src = (f) => fs.readFileSync(__dirname + "/../src/" + f, "utf8");
           assert.deepStrictEqual(bad, []);
           for (const [said, tool] of [
             ["Saved — I'll remind you the day before Amma's birthday.", "remember_person_date"],
-            ["I've saved your bike EMI of 3500 at 11 percent in your finance section.", "add_finance_item"],
+            ["I've saved Ravi's home address.", "remember_address"],
           ]) {
             assert.strictEqual(cc.check(said, [{ tool, ok: true }]).ok, true, said);
             assert.strictEqual(cc.check(said, []).ok, false, `"${said}" with nothing run must still be caught`);

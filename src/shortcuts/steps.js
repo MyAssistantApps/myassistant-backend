@@ -90,7 +90,7 @@ function clock(h, m) {
 
 const SCREEN_WORDS = {
   momentum: "Momentum", focus: "the focus timer", reminders: "your reminders",
-  documents: "your documents", news: "the news", finance: "your finances",
+  documents: "your documents", news: "the news",
   settings: "settings", hub: "the Hub", chat: "Chat", home: "Home",
 };
 

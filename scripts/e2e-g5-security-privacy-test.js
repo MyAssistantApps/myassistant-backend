@@ -181,7 +181,7 @@ async function ensureEveryTable() {
   for (const m of [
     "actions/store", "agents/tasks", "live/recorder", "memory/recent",
     "outcomes/store", "practice/store", "records/store", "routes/contacts",
-    "routes/finance", "routes/usage", "services/email", "services/pendingPush",
+    "routes/usage", "services/email", "services/pendingPush",
     "studio/store", "tools/searchCache", "clinic/store", "pro/store", "listings/store", "workspace/store", "connect/urgent", "connect/bookings", "rides/service", "orders/service", "services/callCode",
     "jyotish/store", "cashback/store", "billing/store", "users/capacity",
   ]) {

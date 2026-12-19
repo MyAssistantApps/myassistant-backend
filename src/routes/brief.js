@@ -74,7 +74,7 @@ router.post("/script", script);
 
 /**
  * GET /brief/calendar?y=2026&m=9 — one month of commitments for the home
- * calendar: reminders, promises, recurring finance due-days, and Google
+ * calendar: reminders, promises, saved birthdays, and Google
  * Calendar meetings when linked. Day-keyed so the client just paints.
  * Every source is optional; a failed one drops out silently.
  */
@@ -136,21 +136,6 @@ router.get("/calendar", async (req, res) => {
     }
   } catch (_) {}
 
-  // EMIs and incomes recur monthly on their due_day.
-  try {
-    const items = await require("./finance").listItems(uid);
-    for (const it of items) {
-      const dd = Number(it.due_day);
-      if (!Number.isInteger(dd) || dd < 1 || dd > 31) continue;
-      const label =
-        it.name + (Number.isFinite(it.amount) ? ` · ₹${Math.round(it.amount)}` : "");
-      add(dd, it.kind === "income" ? "income" : "payment", label, {
-        id: it.id,
-        del: "finance",
-      });
-    }
-  } catch (_) {}
-
   // Saved birthdays/anniversaries ("Allen's birthday is 26 May") land on
   // their day every year — the visible proof the date was saved, which a
   // push-only nudge never gave.
@@ -176,7 +161,7 @@ router.get("/calendar", async (req, res) => {
       const at = Date.parse(e.start);
       const d = Number.isFinite(at) ? dayOf(at) : null;
       // [at] (epoch ms) lets the Calendar screen show the time; all-day
-      // events and finance days carry none. Older apps ignore it.
+      // events carry none. Older apps ignore it.
       if (d) add(d, "meeting", e.title || "Meeting", e.allDay ? {} : { at });
     }
   } catch (_) {}
